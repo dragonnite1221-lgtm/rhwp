@@ -54,3 +54,34 @@ test('a valid page uses the actual first offset and closes normally', () => {
   assert.deepEqual(f.lookedUp, [2]);
   assert.deepEqual(f.moved, [{ sectionIndex: 0, paragraphIndex: 3, charOffset: 8 }]);
 });
+
+function bookmarkFixture(move, selected = true) {
+  const dialog = new GotoDialog({
+    getInputHandler: () => move && ({ moveCursorTo: move }),
+  }, 'bookmark');
+  dialog.bookmarkStatus = { textContent: '' };
+  if (selected) dialog.selectedBookmark = { name: 'section', sec: 0, para: 6, charPos: 3 };
+  return dialog;
+}
+
+test('confirming without choosing a bookmark keeps its instruction visible', () => {
+  const dialog = bookmarkFixture(() => { assert.fail('must not move'); }, false);
+  assert.equal(dialog.onConfirm(), false);
+  assert.match(dialog.bookmarkStatus.textContent, /선택/);
+});
+
+test('a missing editor or failed bookmark and neighbors leave the modal open', () => {
+  for (const move of [null, () => false]) {
+    const dialog = bookmarkFixture(move);
+    assert.equal(dialog.onConfirm(), false);
+    assert.match(dialog.bookmarkStatus.textContent, /이동할 수 없습니다/);
+  }
+});
+
+test('a nearby editable paragraph still counts as a successful bookmark move', () => {
+  const moved = [];
+  const dialog = bookmarkFixture(pos => { moved.push(pos); return pos.paragraphIndex === 5; });
+  assert.equal(dialog.onConfirm(), true);
+  assert.deepEqual(moved.map(pos => pos.paragraphIndex), [6, 7, 5]);
+  assert.equal(dialog.bookmarkStatus.textContent, '');
+});
