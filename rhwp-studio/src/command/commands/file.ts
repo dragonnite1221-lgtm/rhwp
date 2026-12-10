@@ -238,6 +238,8 @@ export const fileCommands: CommandDef[] = [
     canExecute: (ctx) => ctx.hasDocument,
     async execute(services) {
       const wasm = services.wasm;
+      const session = wasm.documentSession;
+      const fileName = wasm.fileName;
       const pageCount = wasm.pageCount;
       if (pageCount === 0) return;
 
@@ -256,7 +258,13 @@ export const fileCommands: CommandDef[] = [
           }
           svgPages.push({ svg: wasm.renderPageSvg(i), width, height });
           // UI 갱신을 위한 양보
-          if (i % 5 === 0) await new Promise(r => setTimeout(r, 0));
+          if (i % 5 === 0) {
+            await new Promise(r => setTimeout(r, 0));
+            if (wasm.documentSession !== session) {
+              if (statusEl) statusEl.textContent = '문서가 바뀌어 인쇄 준비를 중단했어요. 다시 인쇄해 주세요.';
+              return;
+            }
+          }
         }
 
         // 인쇄 전용 창 생성
@@ -266,7 +274,7 @@ export const fileCommands: CommandDef[] = [
           return;
         }
 
-        setupPrintDocument(printWin, wasm.fileName, pageCount, svgPages);
+        setupPrintDocument(printWin, fileName, pageCount, svgPages);
 
         if (statusEl) statusEl.textContent = origStatus;
       } catch (err) {
