@@ -53,7 +53,6 @@ export class PageSetupDialog extends ModalDialog {
   private landscapeRadios!: HTMLInputElement[];
   private bindingRadios!: HTMLInputElement[];
   private marginInputs!: Record<string, HTMLInputElement>;
-  private scopeSelect!: HTMLSelectElement;
 
   constructor(wasm: WasmBridge, eventBus: EventBus, sectionIdx: number) {
     super('편집 용지', 440);
@@ -174,16 +173,9 @@ export class PageSetupDialog extends ModalDialog {
     // ── 적용 범위 ──
     const scopeRow = this.row();
     scopeRow.appendChild(this.label('적용 범위'));
-    this.scopeSelect = document.createElement('select');
-    this.scopeSelect.className = 'dialog-select';
-    this.scopeSelect.style.width = '120px';
-    for (const [val, text] of [['all', '문서 전체'], ['new-section', '새 구역으로']] as const) {
-      const opt = document.createElement('option');
-      opt.value = val;
-      opt.textContent = text;
-      this.scopeSelect.appendChild(opt);
-    }
-    scopeRow.appendChild(this.scopeSelect);
+    const scope = document.createElement('span');
+    scope.textContent = `현재 구역 (구역 ${this.sectionIdx + 1})`;
+    scopeRow.appendChild(scope);
     scopeRow.style.marginTop = '4px';
     body.appendChild(scopeRow);
 
