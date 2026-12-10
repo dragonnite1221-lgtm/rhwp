@@ -10,15 +10,22 @@ import {
   type FileSystemWindowLike,
 } from '@/command/file-system-access';
 
-function appendPrintStyle(doc: Document, widthMm: number, heightMm: number): void {
+interface PrintPage {
+  svg: string;
+  width: number;
+  height: number;
+}
+
+function appendPrintStyle(doc: Document, pageRules: string): void {
   const style = doc.createElement('style');
   style.textContent = `
-@page { size: ${widthMm}mm ${heightMm}mm; margin: 0; }
+@page { margin: 0; }
+${pageRules}
 * { margin: 0; padding: 0; }
 body { background: #fff; }
-.page { page-break-after: always; width: ${widthMm}mm; height: ${heightMm}mm; overflow: hidden; }
+.page { page-break-after: always; overflow: hidden; }
 .page:last-child { page-break-after: auto; }
-.page svg { width: 100%; height: 100%; }
+.page svg { display: block; width: 100%; height: 100%; }
 @media screen {
   body { background: #e5e7eb; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px; }
   .page { background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
@@ -41,11 +48,14 @@ function createPrintButton(doc: Document, id: string, label: string, background?
   return button;
 }
 
-function appendSvgPage(doc: Document, container: HTMLElement, svg: string): void {
+function appendSvgPage(doc: Document, container: HTMLElement, sheet: PrintPage, pageName: string): void {
   const page = doc.createElement('div');
   page.className = 'page';
+  page.style.setProperty('page', pageName);
+  page.style.width = `${sheet.width}px`;
+  page.style.height = `${sheet.height}px`;
 
-  const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const parsed = new DOMParser().parseFromString(sheet.svg, 'image/svg+xml');
   const parseError = parsed.querySelector('parsererror');
   if (parseError) {
     throw new Error(`인쇄용 SVG 파싱 실패: ${parseError.textContent || 'parsererror'}`);
@@ -59,9 +69,7 @@ function setupPrintDocument(
   printWin: Window,
   fileName: string,
   pageCount: number,
-  widthMm: number,
-  heightMm: number,
-  svgPages: string[],
+  svgPages: PrintPage[],
 ): void {
   const doc = printWin.document;
   doc.documentElement.lang = 'ko';
@@ -71,7 +79,6 @@ function setupPrintDocument(
   const meta = doc.createElement('meta');
   meta.setAttribute('charset', 'UTF-8');
   doc.head.appendChild(meta);
-  appendPrintStyle(doc, widthMm, heightMm);
 
   const printBar = doc.createElement('div');
   printBar.className = 'print-bar';
@@ -82,9 +89,19 @@ function setupPrintDocument(
   printBar.append(printButton, closeButton, title);
 
   doc.body.replaceChildren(printBar);
-  for (const svg of svgPages) {
-    appendSvgPage(doc, doc.body, svg);
+  const names = new Map<string, string>();
+  const rules: string[] = [];
+  for (const sheet of svgPages) {
+    const size = `${sheet.width}px ${sheet.height}px`;
+    let pageName = names.get(size);
+    if (!pageName) {
+      pageName = `rhwp-sheet-${names.size + 1}`;
+      names.set(size, pageName);
+      rules.push(`@page ${pageName} { size: ${size}; margin: 0; }`);
+    }
+    appendSvgPage(doc, doc.body, sheet, pageName);
   }
+  appendPrintStyle(doc, rules.join('\n'));
 
   printButton.addEventListener('click', () => {
     printWin.print();
@@ -230,19 +247,17 @@ export const fileCommands: CommandDef[] = [
 
       try {
         // SVG 페이지 생성
-        const svgPages: string[] = [];
+        const svgPages: PrintPage[] = [];
         for (let i = 0; i < pageCount; i++) {
           if (statusEl) statusEl.textContent = `인쇄 준비 중... (${i + 1}/${pageCount})`;
-          const svg = wasm.renderPageSvg(i);
-          svgPages.push(svg);
+          const { width, height } = wasm.getPageInfo(i);
+          if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+            throw new Error(`${i + 1}쪽 용지 크기를 확인할 수 없습니다.`);
+          }
+          svgPages.push({ svg: wasm.renderPageSvg(i), width, height });
           // UI 갱신을 위한 양보
           if (i % 5 === 0) await new Promise(r => setTimeout(r, 0));
         }
-
-        // 첫 페이지 정보로 용지 크기 결정
-        const pageInfo = wasm.getPageInfo(0);
-        const widthMm = Math.round(pageInfo.width * 25.4 / 96);
-        const heightMm = Math.round(pageInfo.height * 25.4 / 96);
 
         // 인쇄 전용 창 생성
         const printWin = window.open('', '_blank');
@@ -251,7 +266,7 @@ export const fileCommands: CommandDef[] = [
           return;
         }
 
-        setupPrintDocument(printWin, wasm.fileName, pageCount, widthMm, heightMm, svgPages);
+        setupPrintDocument(printWin, wasm.fileName, pageCount, svgPages);
 
         if (statusEl) statusEl.textContent = origStatus;
       } catch (err) {
