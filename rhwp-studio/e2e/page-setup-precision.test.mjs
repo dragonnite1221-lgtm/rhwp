@@ -38,6 +38,17 @@ runTest('편집 용지에서 바꾸지 않은 용지 크기와 여백 보존', a
     await page.keyboard.press('Escape');
   }
 
+  for (const value of ['', '-0.001', '9999999999']) {
+    await page.evaluate(() => window.__openPaperFixture());
+    await page.evaluate(text => { document.querySelector('.modal-overlay .margin-grid input').value = text; }, value);
+    await page.click(confirm);
+    await page.waitForSelector('.modal-overlay [role="alert"]:not([hidden])');
+    await check(original, '잘못된 여백을 입력해도 원래 여백 보존');
+    assert(await page.evaluate(() => document.activeElement ===
+      document.querySelector('.modal-overlay .margin-grid input')), '잘못된 여백 입력으로 돌아감');
+    await page.keyboard.press('Escape');
+  }
+
   await page.evaluate(() => window.__openPaperFixture());
   await page.evaluate(() => { document.querySelector('.modal-overlay .margin-grid input').value = '20.1'; });
   await page.click(confirm);
@@ -53,4 +64,10 @@ runTest('편집 용지에서 바꾸지 않은 용지 크기와 여백 보존', a
   await page.select('.modal-overlay select', 'A4');
   await page.click(confirm);
   await check({ ...edited, landscape: true, width: 59528, height: 84188 }, 'A4 프리셋도 표시용 반올림 없이 저장');
+
+  await page.evaluate(() => window.__openPaperFixture());
+  await page.evaluate(() => { document.querySelector('.modal-overlay .margin-grid input').value = '0'; });
+  await page.click(confirm);
+  await check({ ...edited, landscape: true, width: 59528, height: 84188, marginTop: 0 },
+    '명시적으로 0을 입력하면 여백을 없앨 수 있음');
 });

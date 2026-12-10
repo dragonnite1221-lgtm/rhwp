@@ -51,6 +51,7 @@ export class PageSetupDialog extends ModalDialog {
   private widthInput!: HTMLInputElement;
   private heightInput!: HTMLInputElement;
   private dimensionError!: HTMLParagraphElement;
+  private marginError!: HTMLParagraphElement;
   private landscapeRadios!: HTMLInputElement[];
   private bindingRadios!: HTMLInputElement[];
   private marginInputs!: Record<string, HTMLInputElement>;
@@ -173,6 +174,10 @@ export class PageSetupDialog extends ModalDialog {
       }
     }
     marginSection.appendChild(marginGrid);
+    this.marginError = document.createElement('p');
+    this.marginError.setAttribute('role', 'alert');
+    this.marginError.hidden = true;
+    marginSection.appendChild(this.marginError);
     body.appendChild(marginSection);
 
     // ── 적용 범위 ──
@@ -189,11 +194,12 @@ export class PageSetupDialog extends ModalDialog {
 
   protected onConfirm(): void | false {
     const original = this.pageDef;
+    this.marginError.hidden = true;
     const landscape = this.landscapeRadios[1].checked;
     // The one-decimal display is only a preview; do not turn unchanged values back into coarser units.
     const read = (input: HTMLInputElement, exact: number) => {
       const shown = input.valueAsNumber;
-      return shown === hwpunitToMm(exact) ? exact : mmToHwpunit(shown || 0);
+      return shown === hwpunitToMm(exact) ? exact : mmToHwpunit(shown);
     };
     const [w, h] = landscape ? [this.heightInput, this.widthInput] : [this.widthInput, this.heightInput];
     const width = read(w, this.referenceWidth);
@@ -220,6 +226,16 @@ export class PageSetupDialog extends ModalDialog {
       landscape,
       binding: parseInt(this.bindingRadios.find(r => r.checked)?.value ?? '0'),
     };
+    for (const key of ['marginTop', 'marginBottom', 'marginLeft', 'marginRight', 'marginHeader', 'marginFooter', 'marginGutter'] as const) {
+      const value = newDef[key];
+      const input = this.marginInputs[key];
+      if (input.valueAsNumber < 0 || !Number.isInteger(value) || value > 0xffffffff) {
+        this.marginError.textContent = '여백을 숫자로 입력해 주세요. 여백을 없애려면 0을 입력해 주세요.';
+        this.marginError.hidden = false;
+        input.focus();
+        return false;
+      }
+    }
     if ((Object.keys(newDef) as (keyof PageDef)[]).every(key => newDef[key] === original[key])) return;
 
     const result = this.wasm.setPageDef(this.sectionIdx, newDef);
