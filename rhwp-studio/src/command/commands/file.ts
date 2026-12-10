@@ -246,6 +246,8 @@ export const fileCommands: CommandDef[] = [
       // 진행률 표시
       const statusEl = document.getElementById('sb-message');
       const origStatus = statusEl?.textContent || '';
+      let edited = false;
+      const offEdited = services.eventBus.on('document-changed', () => { edited = true; });
 
       try {
         // SVG 페이지 생성
@@ -262,6 +264,10 @@ export const fileCommands: CommandDef[] = [
             await new Promise(r => setTimeout(r, 0));
             if (wasm.documentSession !== session) {
               if (statusEl) statusEl.textContent = '문서가 바뀌어 인쇄 준비를 중단했어요. 다시 인쇄해 주세요.';
+              return;
+            }
+            if (edited) {
+              if (statusEl) statusEl.textContent = '문서가 편집되어 인쇄 준비를 중단했어요. 다시 인쇄해 주세요.';
               return;
             }
           }
@@ -281,6 +287,8 @@ export const fileCommands: CommandDef[] = [
         const msg = err instanceof Error ? err.message : String(err);
         console.error('[file:print]', msg);
         if (statusEl) statusEl.textContent = `인쇄 실패: ${msg}`;
+      } finally {
+        offEdited();
       }
     },
   },

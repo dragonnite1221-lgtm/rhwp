@@ -9,6 +9,7 @@ runTest('인쇄 PDF에서 섞여 있는 용지 크기·방향 유지', async ({ 
     button.id = 'test-print-mixed-paper';
     button.textContent = '시험 인쇄';
     button.addEventListener('click', () => fileCommands.find(c => c.id === 'file:print').execute({
+      eventBus: window.__eventBus,
       wasm: {
         fileName: 'mixed-paper-fixture.hwp',
         pageCount: sizes.length,
