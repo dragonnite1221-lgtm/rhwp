@@ -27,6 +27,8 @@ export class FindDialog {
 
   /** 현재 검색 결과 (바꾸기 시 위치 참조용) */
   private currentHit: SearchResult | null = null;
+  private hitDocument: ReturnType<CommandServices['getInputHandler']> = null;
+  private stopWatchingDocument?: () => void;
 
   constructor(services: CommandServices, mode: FindMode) {
     this.services = services;
@@ -43,11 +45,17 @@ export class FindDialog {
     this.queryInput.value = FindDialog.lastQuery;
     this.caseSensitiveCheck.checked = FindDialog.lastCaseSensitive;
     this.applyMode();
+    const stopEdit = this.services.eventBus.on('document-changed', () => this.clearHit());
+    const stopReplace = this.services.eventBus.on('document-replaced', () => this.clearHit());
+    this.stopWatchingDocument = () => { stopEdit(); stopReplace(); };
     this.focusInput();
   }
 
   hide(): void {
     this._open = false;
+    this.stopWatchingDocument?.();
+    this.stopWatchingDocument = undefined;
+    this.clearHit();
     this.wrap?.remove();
   }
 
@@ -67,6 +75,12 @@ export class FindDialog {
 
   findPrev(): void {
     this.doSearch(false);
+  }
+
+  private clearHit(): void {
+    this.currentHit = null;
+    this.hitDocument = null;
+    if (this.statusLabel) this.statusLabel.textContent = '';
   }
 
   // ── 내부 구현 ──
@@ -100,6 +114,7 @@ export class FindDialog {
     this.queryInput = document.createElement('input');
     this.queryInput.type = 'text';
     this.queryInput.className = 'find-dialog-input';
+    this.queryInput.addEventListener('input', () => this.clearHit());
     this.queryInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -147,6 +162,7 @@ export class FindDialog {
     this.caseSensitiveCheck = document.createElement('input');
     this.caseSensitiveCheck.type = 'checkbox';
     this.caseSensitiveCheck.id = 'find-case-sensitive';
+    this.caseSensitiveCheck.addEventListener('change', () => this.clearHit());
     const caseLabel = document.createElement('label');
     caseLabel.htmlFor = 'find-case-sensitive';
     caseLabel.textContent = ' 대소문자 구분';
@@ -200,13 +216,14 @@ export class FindDialog {
 
   private doSearch(forward: boolean): void {
     const query = this.queryInput.value;
-    if (!query) { this.statusLabel.textContent = ''; return; }
+    if (!query) { this.clearHit(); return; }
 
     FindDialog.lastQuery = query;
     FindDialog.lastCaseSensitive = this.caseSensitiveCheck.checked;
 
     const ih = this.services.getInputHandler();
-    if (!ih) return;
+    if (!ih) { this.clearHit(); return; }
+    if (this.hitDocument !== ih) this.clearHit();
     const pos = ih.getCursorPosition();
 
     // 역방향 검색 시: 현재 선택 영역의 시작 위치를 기준으로 해야
@@ -232,6 +249,7 @@ export class FindDialog {
 
     if (result.found) {
       this.currentHit = result;
+      this.hitDocument = ih;
       this.navigateToHit(result);
       if (result.wrapped) {
         this.statusLabel.style.color = '#0066cc';
@@ -240,7 +258,7 @@ export class FindDialog {
         this.statusLabel.textContent = '';
       }
     } else {
-      this.currentHit = null;
+      this.clearHit();
       this.statusLabel.style.color = '#c00';
       this.statusLabel.textContent = '검색 결과 없음';
     }
@@ -275,7 +293,8 @@ export class FindDialog {
   }
 
   private doReplace(): void {
-    if (!this.currentHit || !this.currentHit.found) {
+    if (this.hitDocument !== this.services.getInputHandler()) this.clearHit();
+    if (!this.currentHit?.found) {
       this.doSearch(true);
       return;
     }
