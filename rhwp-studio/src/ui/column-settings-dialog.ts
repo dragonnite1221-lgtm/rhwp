@@ -23,6 +23,8 @@ export class ColumnSettingsDialog extends ModalDialog {
   private typeSelect!: HTMLSelectElement;
   private sameWidthCheck!: HTMLInputElement;
   private spacingInput!: HTMLInputElement;
+  private feedback!: HTMLParagraphElement;
+  private original: ReturnType<WasmBridge['getColumnDef']> | null = null;
 
   constructor(wasm: WasmBridge, eventBus: EventBus, sectionIdx: number) {
     super('다단 설정', 360);
@@ -86,12 +88,18 @@ export class ColumnSettingsDialog extends ModalDialog {
     this.spacingInput.style.cssText = 'width:80px;padding:4px 6px;font-size:13px;';
     spacingRow.appendChild(this.spacingInput);
 
+    this.feedback = document.createElement('p');
+    this.feedback.setAttribute('role', 'alert');
+    body.appendChild(this.feedback);
     return body;
   }
 
   private populateFields(): void {
+    this.original = null;
+    this.feedback.textContent = '';
     try {
       const def = this.wasm.getColumnDef(this.sectionIdx);
+      this.original = def;
       this.countInput.value = String(Math.max(def.columnCount, 1));
       this.typeSelect.value = String(def.columnType);
       this.sameWidthCheck.checked = def.sameWidth;
@@ -100,20 +108,42 @@ export class ColumnSettingsDialog extends ModalDialog {
       this.countInput.value = '1';
       this.typeSelect.value = '0';
       this.sameWidthCheck.checked = true;
-      this.spacingInput.value = '8';
+      this.spacingInput.value = '';
+      this.feedback.textContent = '현재 다단 설정을 읽지 못했어요. 문서를 확인한 뒤 창을 다시 열어 주세요.';
     }
   }
 
-  protected onConfirm(): void {
-    const count = Math.max(1, Math.min(8, parseInt(this.countInput.value, 10) || 1));
-    const type = Math.max(0, Math.min(2, parseInt(this.typeSelect.value, 10) || 0));
-    const sameWidth = this.sameWidthCheck.checked ? 1 : 0;
-    const spacingHu = Math.max(0, Math.min(32767, mmToHwpunit(parseFloat(this.spacingInput.value) || 0)));
+  protected onConfirm(): boolean {
+    const original = this.original;
+    if (!original) return false;
+
+    const count = this.countInput.valueAsNumber;
+    const type = Number(this.typeSelect.value);
+    const sameWidth = this.sameWidthCheck.checked;
+    const mm = this.spacingInput.valueAsNumber;
+    const spacingHu = mm === hwpunitToMm(original.spacing) ? original.spacing : mmToHwpunit(mm);
+    if (count === Math.max(original.columnCount, 1) && type === original.columnType &&
+        sameWidth === original.sameWidth && spacingHu === original.spacing) {
+      return true;
+    }
+    if (!Number.isInteger(count) || count < 1 || count > 8) {
+      this.feedback.textContent = '단 수는 1에서 8 사이의 정수로 입력해 주세요.';
+      this.countInput.focus();
+      return false;
+    }
+    if (!Number.isFinite(mm) || (spacingHu !== original.spacing && (mm < 0 || spacingHu > 32767))) {
+      this.feedback.textContent = '단 간격을 입력 범위 안의 숫자로 입력해 주세요.';
+      this.spacingInput.focus();
+      return false;
+    }
     try {
-      this.wasm.setColumnDef(this.sectionIdx, count, type, sameWidth, spacingHu);
-      this.eventBus.emit('document-changed');
+      this.wasm.setColumnDef(this.sectionIdx, count, type, sameWidth ? 1 : 0, spacingHu);
     } catch (err) {
       console.warn('[ColumnSettingsDialog] 다단 설정 실패:', err);
+      this.feedback.textContent = '다단 설정을 적용하지 못했어요. 입력값은 유지했어요.';
+      return false;
     }
+    this.eventBus.emit('document-changed');
+    return true;
   }
 }
