@@ -58,6 +58,7 @@ export class GotoDialog extends ModalDialog {
     this.pageInput = document.createElement('input');
     this.pageInput.type = 'number';
     this.pageInput.min = '1';
+    this.pageInput.step = '1';
     this.pageInput.max = String(totalPages);
     this.pageInput.value = '1';
     this.pageInput.style.width = '80px';
@@ -76,6 +77,8 @@ export class GotoDialog extends ModalDialog {
     this.pagePanel.appendChild(row);
 
     this.statusLabel = document.createElement('div');
+    this.statusLabel.setAttribute('role', 'status');
+    this.pageInput.addEventListener('input', () => { this.statusLabel.textContent = ''; });
     this.statusLabel.style.color = '#c00';
     this.statusLabel.style.fontSize = '11px';
     this.statusLabel.style.marginTop = '4px';
@@ -178,34 +181,37 @@ export class GotoDialog extends ModalDialog {
     }
   }
 
-  protected onConfirm(): void {
+  protected onConfirm(): void | boolean {
     if (this.activeTab === 'bookmark') {
       this.moveToBookmark();
       return;
     }
 
     const totalPages = this.services.wasm.pageCount;
-    const pageNum = parseInt(this.pageInput.value, 10);
+    const pageNum = this.pageInput.valueAsNumber;
 
-    if (isNaN(pageNum) || pageNum < 1 || pageNum > totalPages) {
-      this.statusLabel.textContent = `1~${totalPages} 범위의 쪽 번호를 입력하세요.`;
-      return;
+    if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > totalPages) {
+      this.statusLabel.textContent = `1~${totalPages} 범위의 정수 쪽 번호를 입력하세요.`;
+      this.pageInput.focus();
+      return false;
     }
 
-    const globalPage = pageNum - 1;
-    const posResult = this.services.wasm.getPositionOfPage(globalPage);
-    if (!posResult.ok) {
+    const posResult = this.services.wasm.getPositionOfPage(pageNum - 1);
+    if (!posResult.ok || posResult.sec == null || posResult.para == null) {
       this.statusLabel.textContent = '해당 쪽을 찾을 수 없습니다.';
-      return;
+      this.pageInput.focus();
+      return false;
     }
 
     const ih = this.services.getInputHandler();
-    if (ih) {
-      ih.moveCursorTo({
-        sectionIndex: posResult.sec!,
-        paragraphIndex: posResult.para!,
-        charOffset: posResult.charOffset ?? 0,
-      });
+    if (!ih?.moveCursorTo({
+      sectionIndex: posResult.sec,
+      paragraphIndex: posResult.para,
+      charOffset: posResult.charOffset ?? 0,
+    })) {
+      this.statusLabel.textContent = '해당 쪽으로 이동할 수 없습니다.';
+      this.pageInput.focus();
+      return false;
     }
   }
 }
