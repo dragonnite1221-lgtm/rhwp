@@ -50,6 +50,7 @@ export class PageSetupDialog extends ModalDialog {
   private paperSelect!: HTMLSelectElement;
   private widthInput!: HTMLInputElement;
   private heightInput!: HTMLInputElement;
+  private dimensionError!: HTMLParagraphElement;
   private landscapeRadios!: HTMLInputElement[];
   private bindingRadios!: HTMLInputElement[];
   private marginInputs!: Record<string, HTMLInputElement>;
@@ -103,6 +104,10 @@ export class PageSetupDialog extends ModalDialog {
 
     paperSection.appendChild(paperRow);
     paperSection.appendChild(dimRow);
+    this.dimensionError = document.createElement('p');
+    this.dimensionError.setAttribute('role', 'alert');
+    this.dimensionError.hidden = true;
+    paperSection.appendChild(this.dimensionError);
     body.appendChild(paperSection);
 
     // ── 용지 방향 + 제본 (가로 배치) ──
@@ -182,7 +187,7 @@ export class PageSetupDialog extends ModalDialog {
     return body;
   }
 
-  protected onConfirm(): void {
+  protected onConfirm(): void | false {
     const original = this.pageDef;
     const landscape = this.landscapeRadios[1].checked;
     // The one-decimal display is only a preview; do not turn unchanged values back into coarser units.
@@ -191,9 +196,20 @@ export class PageSetupDialog extends ModalDialog {
       return shown === hwpunitToMm(exact) ? exact : mmToHwpunit(shown || 0);
     };
     const [w, h] = landscape ? [this.heightInput, this.widthInput] : [this.widthInput, this.heightInput];
+    const width = read(w, this.referenceWidth);
+    const height = read(h, this.referenceHeight);
+    const validDimension = (value: number) => Number.isInteger(value) && value > 0 && value <= 0xffffffff;
+    const invalid = !validDimension(width) ? w : !validDimension(height) ? h : null;
+    if (invalid) {
+      this.dimensionError.hidden = false;
+      this.dimensionError.textContent = '용지의 폭과 길이에는 0보다 큰 값을 입력해 주세요.';
+      invalid.focus();
+      return false;
+    }
+    this.dimensionError.hidden = true;
     const newDef: PageDef = {
-      width: read(w, this.referenceWidth),
-      height: read(h, this.referenceHeight),
+      width,
+      height,
       marginLeft: read(this.marginInputs['marginLeft'], original.marginLeft),
       marginRight: read(this.marginInputs['marginRight'], original.marginRight),
       marginTop: read(this.marginInputs['marginTop'], original.marginTop),

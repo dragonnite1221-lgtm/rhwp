@@ -24,6 +24,20 @@ runTest('편집 용지에서 바꾸지 않은 용지 크기와 여백 보존', a
   await page.click(confirm);
   await check(original, '그대로 확인하면 모든 원래 값 유지');
 
+  for (const [fieldIndex, value] of [[0, ''], [1, '0']]) {
+    await page.evaluate(() => window.__openPaperFixture());
+    await page.evaluate((index, text) => {
+      document.querySelectorAll('.modal-overlay .dialog-input')[index].value = text;
+    }, fieldIndex, value);
+    await page.click(confirm);
+    await page.waitForSelector('.modal-overlay [role="alert"]:not([hidden])');
+    await check(original, '빈칸이나 0을 확인해도 원래 용지를 보존');
+    assert(await page.evaluate(index => document.activeElement ===
+      document.querySelectorAll('.modal-overlay .dialog-input')[index], fieldIndex),
+    '잘못된 용지 입력으로 돌아감');
+    await page.keyboard.press('Escape');
+  }
+
   await page.evaluate(() => window.__openPaperFixture());
   await page.evaluate(() => { document.querySelector('.modal-overlay .margin-grid input').value = '20.1'; });
   await page.click(confirm);
