@@ -42,6 +42,9 @@ export class PageSetupDialog extends ModalDialog {
   private eventBus: EventBus;
   private sectionIdx: number;
   private pageDef!: PageDef;
+  // Dimensions in the document's orientation-independent order, from the original or a chosen preset.
+  private referenceWidth = 0;
+  private referenceHeight = 0;
 
   // 입력 필드 참조
   private paperSelect!: HTMLSelectElement;
@@ -188,27 +191,28 @@ export class PageSetupDialog extends ModalDialog {
   }
 
   protected onConfirm(): void {
-    // mm → HWPUNIT 변환
+    const original = this.pageDef;
     const landscape = this.landscapeRadios[1].checked;
-    let w = mmToHwpunit(parseFloat(this.widthInput.value) || 0);
-    let h = mmToHwpunit(parseFloat(this.heightInput.value) || 0);
-
-    // landscape는 PageDef에서 원본(세로) 크기로 저장
-    if (landscape) { [w, h] = [h, w]; }
-
+    // The one-decimal display is only a preview; do not turn unchanged values back into coarser units.
+    const read = (input: HTMLInputElement, exact: number) => {
+      const shown = input.valueAsNumber;
+      return shown === hwpunitToMm(exact) ? exact : mmToHwpunit(shown || 0);
+    };
+    const [w, h] = landscape ? [this.heightInput, this.widthInput] : [this.widthInput, this.heightInput];
     const newDef: PageDef = {
-      width: w,
-      height: h,
-      marginLeft: mmToHwpunit(parseFloat(this.marginInputs['marginLeft'].value) || 0),
-      marginRight: mmToHwpunit(parseFloat(this.marginInputs['marginRight'].value) || 0),
-      marginTop: mmToHwpunit(parseFloat(this.marginInputs['marginTop'].value) || 0),
-      marginBottom: mmToHwpunit(parseFloat(this.marginInputs['marginBottom'].value) || 0),
-      marginHeader: mmToHwpunit(parseFloat(this.marginInputs['marginHeader'].value) || 0),
-      marginFooter: mmToHwpunit(parseFloat(this.marginInputs['marginFooter'].value) || 0),
-      marginGutter: mmToHwpunit(parseFloat(this.marginInputs['marginGutter'].value) || 0),
+      width: read(w, this.referenceWidth),
+      height: read(h, this.referenceHeight),
+      marginLeft: read(this.marginInputs['marginLeft'], original.marginLeft),
+      marginRight: read(this.marginInputs['marginRight'], original.marginRight),
+      marginTop: read(this.marginInputs['marginTop'], original.marginTop),
+      marginBottom: read(this.marginInputs['marginBottom'], original.marginBottom),
+      marginHeader: read(this.marginInputs['marginHeader'], original.marginHeader),
+      marginFooter: read(this.marginInputs['marginFooter'], original.marginFooter),
+      marginGutter: read(this.marginInputs['marginGutter'], original.marginGutter),
       landscape,
       binding: parseInt(this.bindingRadios.find(r => r.checked)?.value ?? '0'),
     };
+    if ((Object.keys(newDef) as (keyof PageDef)[]).every(key => newDef[key] === original[key])) return;
 
     const result = this.wasm.setPageDef(this.sectionIdx, newDef);
     if (result.ok) {
@@ -218,6 +222,8 @@ export class PageSetupDialog extends ModalDialog {
 
   private populateFields(): void {
     const pd = this.pageDef;
+    this.referenceWidth = pd.width;
+    this.referenceHeight = pd.height;
     // 용지 종류 매칭
     let w = pd.width;
     let h = pd.height;
@@ -256,6 +262,8 @@ export class PageSetupDialog extends ModalDialog {
     const val = this.paperSelect.value;
     const preset = PAPER_PRESETS.find(([name]) => name === val);
     if (preset) {
+      this.referenceWidth = preset[1];
+      this.referenceHeight = preset[2];
       const landscape = this.landscapeRadios[1].checked;
       const [w, h] = landscape ? [preset[2], preset[1]] : [preset[1], preset[2]];
       this.widthInput.value = hwpunitToMm(w).toFixed(1);

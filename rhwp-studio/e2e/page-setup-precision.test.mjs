@@ -1,0 +1,42 @@
+/** The paper dialog must not commit its rounded preview as a new size. */
+import { runTest, createNewDocument, assert } from './helpers.mjs';
+
+runTest('편집 용지에서 바꾸지 않은 용지 크기와 여백 보존', async ({ page }) => {
+  await createNewDocument(page);
+  const original = await page.evaluate(async () => {
+    const { PageSetupDialog } = await import('/src/ui/page-setup-dialog.ts');
+    window.__paperFixture = {
+      ...window.__wasm.getPageDef(0),
+      width: 59987, height: 84237, marginLeft: 6143, marginTop: 4923, landscape: false,
+    };
+    window.__openPaperFixture = () => new PageSetupDialog(window.__wasm, window.__eventBus, 0).show();
+    window.__wasm.setPageDef(0, window.__paperFixture);
+    window.__openPaperFixture();
+    return window.__wasm.getPageDef(0);
+  });
+  const confirm = '.modal-overlay .dialog-btn-primary';
+  const read = () => page.evaluate(() => window.__wasm.getPageDef(0));
+  const check = async (expected, description) => {
+    const actual = await read();
+    assert(Object.keys(expected).every(key => actual[key] === expected[key]), description);
+  };
+
+  await page.click(confirm);
+  await check(original, '그대로 확인하면 모든 원래 값 유지');
+
+  await page.evaluate(() => window.__openPaperFixture());
+  await page.evaluate(() => { document.querySelector('.modal-overlay .margin-grid input').value = '20.1'; });
+  await page.click(confirm);
+  const edited = { ...original, marginTop: 5698 };
+  await check(edited, '위쪽 여백만 변경');
+
+  await page.evaluate(() => window.__openPaperFixture());
+  await page.click('.modal-overlay label:has(input[name=orient][value=true])');
+  await page.click(confirm);
+  await check({ ...edited, landscape: true }, '가로로 바꿔도 원래 폭과 길이 유지');
+
+  await page.evaluate(() => window.__openPaperFixture());
+  await page.select('.modal-overlay select', 'A4');
+  await page.click(confirm);
+  await check({ ...edited, landscape: true, width: 59528, height: 84188 }, 'A4 프리셋도 표시용 반올림 없이 저장');
+});
