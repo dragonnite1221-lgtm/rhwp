@@ -116,6 +116,9 @@ export class FindDialog {
     this.queryInput.className = 'find-dialog-input';
     this.queryInput.addEventListener('input', () => this.clearHit());
     this.queryInput.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      // Let Enter or Escape belong to Korean (or another IME) while text is still composing.
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') {
         e.preventDefault();
         this.doSearch(!e.shiftKey);
@@ -123,7 +126,6 @@ export class FindDialog {
         e.preventDefault();
         this.hide();
       }
-      e.stopPropagation();
     });
     this.queryInput.addEventListener('keyup', (e) => e.stopPropagation());
     this.queryInput.addEventListener('keypress', (e) => e.stopPropagation());
@@ -141,14 +143,16 @@ export class FindDialog {
     this.replaceInput.type = 'text';
     this.replaceInput.className = 'find-dialog-input';
     this.replaceInput.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      // Let Enter or Escape belong to Korean (or another IME) while text is still composing.
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') {
         e.preventDefault();
-        this.doReplace();
+        if (!e.repeat) this.doReplace();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         this.hide();
       }
-      e.stopPropagation();
     });
     this.replaceInput.addEventListener('keyup', (e) => e.stopPropagation());
     this.replaceInput.addEventListener('keypress', (e) => e.stopPropagation());
