@@ -238,6 +238,29 @@ export class PageSetupDialog extends ModalDialog {
     }
     if ((Object.keys(newDef) as (keyof PageDef)[]).every(key => newDef[key] === original[key])) return;
 
+    // Changing a single valid number can still remove all room for text.
+    // Keep legacy geometry when the user did not edit that axis.
+    const physical = (page: PageDef) => page.landscape ? [page.height, page.width] : [page.width, page.height];
+    const [pageWidth, pageHeight] = physical(newDef);
+    const [oldWidth, oldHeight] = physical(original);
+    const axes = [
+      { size: pageWidth, oldSize: oldWidth, input: this.widthInput,
+        keys: ['marginLeft', 'marginRight', 'marginGutter'] as const,
+        message: '왼쪽·오른쪽·제본 여백이 용지 폭보다 작아야 본문을 넣을 수 있어요.' },
+      { size: pageHeight, oldSize: oldHeight, input: this.heightInput,
+        keys: ['marginTop', 'marginBottom', 'marginHeader', 'marginFooter'] as const,
+        message: '위쪽·아래쪽·머리말·꼬리말 여백이 용지 길이보다 작아야 본문을 넣을 수 있어요.' },
+    ];
+    for (const { size, oldSize, input, keys, message } of axes) {
+      const changed = keys.find(key => newDef[key] !== original[key]);
+      if ((changed || size !== oldSize) && keys.reduce((sum, key) => sum + newDef[key], 0) >= size) {
+        this.marginError.textContent = message;
+        this.marginError.hidden = false;
+        (changed ? this.marginInputs[changed] : !input.disabled ? input : this.paperSelect).focus();
+        return false;
+      }
+    }
+
     const result = this.wasm.setPageDef(this.sectionIdx, newDef);
     if (result.ok) {
       this.eventBus.emit('document-changed');

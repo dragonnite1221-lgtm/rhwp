@@ -49,6 +49,17 @@ runTest('편집 용지에서 바꾸지 않은 용지 크기와 여백 보존', a
     await page.keyboard.press('Escape');
   }
 
+  for (const [index, value, message] of [[2, '230', '용지 폭'], [0, '290', '용지 길이']]) {
+    await page.evaluate(() => window.__openPaperFixture());
+    const fields = page.locator('.modal-overlay .margin-grid input');
+    await fields.nth(index).fill(value);
+    await page.click(confirm);
+    const notice = await page.waitForSelector('.modal-overlay [role="alert"]:not([hidden])');
+    assert((await notice.textContent()).includes(message), '본문 공간이 없는 쪽을 안내함');
+    await check(original, '용지보다 큰 여백을 입력해도 원래 설정 보존');
+    await page.keyboard.press('Escape');
+  }
+
   await page.evaluate(() => window.__openPaperFixture());
   await page.evaluate(() => { document.querySelector('.modal-overlay .margin-grid input').value = '20.1'; });
   await page.click(confirm);
