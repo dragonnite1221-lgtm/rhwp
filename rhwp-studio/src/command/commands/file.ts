@@ -28,7 +28,7 @@ body { background: #fff; }
 .page svg { display: block; width: 100%; height: 100%; }
 @media screen {
   body { background: #e5e7eb; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px; }
-  .page { background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
+  .page { flex: none; max-width: 100%; height: auto !important; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
   .print-bar { position: fixed; top: 0; left: 0; right: 0; background: #1e293b; color: #fff; padding: 8px 16px; display: flex; align-items: center; gap: 12px; font: 14px sans-serif; z-index: 100; }
   .print-bar button { padding: 6px 16px; background: #2563eb; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
   .print-bar button:hover { background: #1d4ed8; }
@@ -54,6 +54,7 @@ function appendSvgPage(doc: Document, container: HTMLElement, sheet: PrintPage, 
   page.style.setProperty('page', pageName);
   page.style.width = `${sheet.width}px`;
   page.style.height = `${sheet.height}px`;
+  page.style.aspectRatio = `${sheet.width} / ${sheet.height}`;
 
   const parsed = new DOMParser().parseFromString(sheet.svg, 'image/svg+xml');
   const parseError = parsed.querySelector('parsererror');

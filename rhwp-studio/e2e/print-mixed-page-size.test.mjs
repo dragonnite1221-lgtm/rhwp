@@ -34,6 +34,16 @@ runTest('인쇄 PDF에서 섞여 있는 용지 크기·방향 유지', async ({ 
   const popup = await target.page();
   try {
     await popup.waitForSelector('.page:last-child');
+    await popup.setViewport({ width: 390, height: 720 });
+    const visible = await popup.$eval('.page', pages => pages.map(page => {
+      const { left, right, width, height } = page.getBoundingClientRect();
+      return { left, right, width, height };
+    }));
+    visible.forEach((page, i) => {
+      const [width, height] = sheets[i];
+      assert(page.left >= 0 && page.right <= 390, (i + 1) + '쪽 미리보기 좌우가 화면에 들어옴');
+      assert(Math.abs(page.height - page.width * height / width) < 1, (i + 1) + '쪽 미리보기 원래 비율 유지');
+    });
     const bytes = await popup.pdf({ preferCSSPageSize: true });
     const data = Buffer.from(bytes).toString('latin1');
     const sizes = [...data.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)];
