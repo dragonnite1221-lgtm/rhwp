@@ -122,9 +122,12 @@ export abstract class ModalDialog {
         e.stopPropagation();
         return;
       }
-      if (e.key === 'Enter' && !isEditable) {
+      const explicitEnter = target instanceof HTMLInputElement && this.dialog.contains(target)
+        && target.dataset.modalEnterConfirm === 'true';
+      if (e.key === 'Enter' && (!isEditable || explicitEnter)) {
         e.stopPropagation();
         e.preventDefault();
+        if (explicitEnter && e.repeat) return;
         const btn = this.dialog.querySelector('.dialog-btn-primary') as HTMLButtonElement | null;
         btn?.click();
         return;
