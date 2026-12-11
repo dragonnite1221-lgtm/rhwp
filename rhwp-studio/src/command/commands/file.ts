@@ -30,7 +30,8 @@ body { background: #fff; }
   body { background: #e5e7eb; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px; }
   .page { flex: none; max-width: 100%; height: auto !important; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
   .print-bar { position: fixed; top: 0; left: 0; right: 0; background: #1e293b; color: #fff; padding: 8px 16px; display: flex; align-items: center; gap: 12px; font: 14px sans-serif; z-index: 100; }
-  .print-bar button { padding: 6px 16px; background: #2563eb; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
+  .print-bar button { flex: none; padding: 6px 16px; background: #2563eb; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
+  .print-bar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .print-bar button:hover { background: #1d4ed8; }
   body { padding-top: 56px; }
 }
@@ -87,6 +88,7 @@ function setupPrintDocument(
   const closeButton = createPrintButton(doc, 'close-btn', '닫기', '#475569');
   const title = doc.createElement('span');
   title.textContent = `${fileName} — ${pageCount}페이지`;
+  title.title = title.textContent;
   printBar.append(printButton, closeButton, title);
 
   doc.body.replaceChildren(printBar);
