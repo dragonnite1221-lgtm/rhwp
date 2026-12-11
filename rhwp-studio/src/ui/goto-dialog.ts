@@ -15,6 +15,7 @@ export class GotoDialog extends ModalDialog {
   private tabBtnPage!: HTMLButtonElement;
   private tabBtnBookmark!: HTMLButtonElement;
   private bookmarkList!: HTMLElement;
+  private bookmarkStatus!: HTMLElement;
   private selectedBookmark: BookmarkInfo | null = null;
 
   constructor(services: CommandServices, tab?: 'page' | 'bookmark') {
@@ -58,6 +59,7 @@ export class GotoDialog extends ModalDialog {
     this.pageInput = document.createElement('input');
     this.pageInput.type = 'number';
     this.pageInput.min = '1';
+    this.pageInput.step = '1';
     this.pageInput.max = String(totalPages);
     this.pageInput.value = '1';
     this.pageInput.style.width = '80px';
@@ -76,6 +78,8 @@ export class GotoDialog extends ModalDialog {
     this.pagePanel.appendChild(row);
 
     this.statusLabel = document.createElement('div');
+    this.statusLabel.setAttribute('role', 'status');
+    this.pageInput.addEventListener('input', () => { this.statusLabel.textContent = ''; });
     this.statusLabel.style.color = '#c00';
     this.statusLabel.style.fontSize = '11px';
     this.statusLabel.style.marginTop = '4px';
@@ -89,6 +93,10 @@ export class GotoDialog extends ModalDialog {
     this.bookmarkList = document.createElement('div');
     this.bookmarkList.className = 'goto-bookmark-list';
     this.bookmarkPanel.appendChild(this.bookmarkList);
+    this.bookmarkStatus = document.createElement('div');
+    this.bookmarkStatus.setAttribute('role', 'status');
+    this.bookmarkStatus.style.cssText = this.statusLabel.style.cssText;
+    this.bookmarkPanel.appendChild(this.bookmarkStatus);
     body.appendChild(this.bookmarkPanel);
 
     this.switchTab(this.activeTab);
@@ -109,6 +117,7 @@ export class GotoDialog extends ModalDialog {
   private refreshBookmarks(): void {
     this.bookmarkList.replaceChildren();
     this.selectedBookmark = null;
+    this.bookmarkStatus.textContent = '';
     const bookmarks = this.services.wasm.getBookmarks();
     if (bookmarks.length === 0) {
       const empty = document.createElement('div');
@@ -120,33 +129,44 @@ export class GotoDialog extends ModalDialog {
     // 이름순 정렬
     bookmarks.sort((a, b) => a.name.localeCompare(b.name));
     for (const bm of bookmarks) {
-      const item = document.createElement('div');
+      const item = document.createElement('button');
+      item.type = 'button';
       item.className = 'goto-bookmark-item';
+      item.setAttribute('aria-pressed', 'false');
       item.textContent = bm.name || '(이름 없음)';
-      item.addEventListener('click', () => {
-        this.bookmarkList.querySelectorAll('.goto-bookmark-item').forEach(el => el.classList.remove('selected'));
+      item.addEventListener('click', (event) => {
+        this.bookmarkList.querySelectorAll('.goto-bookmark-item').forEach(el => {
+          el.classList.remove('selected');
+          el.setAttribute('aria-pressed', 'false');
+        });
         item.classList.add('selected');
+        item.setAttribute('aria-pressed', 'true');
         this.selectedBookmark = bm;
+        this.bookmarkStatus.textContent = '';
+        if (event.detail === 0 && this.moveToBookmark()) this.hide();
       });
       item.addEventListener('dblclick', () => {
         this.selectedBookmark = bm;
-        this.moveToBookmark();
+        if (this.moveToBookmark()) this.hide();
       });
       this.bookmarkList.appendChild(item);
     }
   }
 
-  private moveToBookmark(): void {
-    if (!this.selectedBookmark) return;
+  private moveToBookmark(): boolean {
+    if (!this.selectedBookmark) {
+      this.bookmarkStatus.textContent = '이동할 책갈피를 선택하세요.';
+      return false;
+    }
     const bm = this.selectedBookmark;
     const ih = this.services.getInputHandler();
-    if (!ih) { this.hide(); return; }
-
-    if (!this.tryMoveCursor(ih, bm.sec, bm.para, bm.charPos)) {
-      // 표 문단 등 커서 이동 불가 → 인접 문단 탐색
-      this.fallbackMove(ih, bm.sec, bm.para);
+    // 표 문단 등 커서 이동 불가 → 인접 문단 탐색
+    if (!ih || !(this.tryMoveCursor(ih, bm.sec, bm.para, bm.charPos) || this.fallbackMove(ih, bm.sec, bm.para))) {
+      this.bookmarkStatus.textContent = '해당 책갈피로 이동할 수 없습니다.';
+      return false;
     }
-    this.hide();
+    this.bookmarkStatus.textContent = '';
+    return true;
   }
 
   /** moveCursorTo 래퍼 — 성공하면 true */
@@ -155,11 +175,12 @@ export class GotoDialog extends ModalDialog {
   }
 
   /** 지정 문단 전후 ±5 범위에서 커서 이동 가능한 문단 탐색 */
-  private fallbackMove(ih: any, sec: number, para: number): void {
+  private fallbackMove(ih: any, sec: number, para: number): boolean {
     for (let d = 1; d <= 5; d++) {
-      if (this.tryMoveCursor(ih, sec, para + d, 0)) return;
-      if (para - d >= 0 && this.tryMoveCursor(ih, sec, para - d, 0)) return;
+      if (this.tryMoveCursor(ih, sec, para + d, 0)) return true;
+      if (para - d >= 0 && this.tryMoveCursor(ih, sec, para - d, 0)) return true;
     }
+    return false;
   }
 
   show(): void {
@@ -178,34 +199,36 @@ export class GotoDialog extends ModalDialog {
     }
   }
 
-  protected onConfirm(): void {
+  protected onConfirm(): void | boolean {
     if (this.activeTab === 'bookmark') {
-      this.moveToBookmark();
-      return;
+      return this.moveToBookmark();
     }
 
     const totalPages = this.services.wasm.pageCount;
-    const pageNum = parseInt(this.pageInput.value, 10);
+    const pageNum = this.pageInput.valueAsNumber;
 
-    if (isNaN(pageNum) || pageNum < 1 || pageNum > totalPages) {
-      this.statusLabel.textContent = `1~${totalPages} 범위의 쪽 번호를 입력하세요.`;
-      return;
+    if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > totalPages) {
+      this.statusLabel.textContent = `1~${totalPages} 범위의 정수 쪽 번호를 입력하세요.`;
+      this.pageInput.focus();
+      return false;
     }
 
-    const globalPage = pageNum - 1;
-    const posResult = this.services.wasm.getPositionOfPage(globalPage);
-    if (!posResult.ok) {
+    const posResult = this.services.wasm.getPositionOfPage(pageNum - 1);
+    if (!posResult.ok || posResult.sec == null || posResult.para == null) {
       this.statusLabel.textContent = '해당 쪽을 찾을 수 없습니다.';
-      return;
+      this.pageInput.focus();
+      return false;
     }
 
     const ih = this.services.getInputHandler();
-    if (ih) {
-      ih.moveCursorTo({
-        sectionIndex: posResult.sec!,
-        paragraphIndex: posResult.para!,
-        charOffset: posResult.charOffset ?? 0,
-      });
+    if (!ih?.moveCursorTo({
+      sectionIndex: posResult.sec,
+      paragraphIndex: posResult.para,
+      charOffset: posResult.charOffset ?? 0,
+    })) {
+      this.statusLabel.textContent = '해당 쪽으로 이동할 수 없습니다.';
+      this.pageInput.focus();
+      return false;
     }
   }
 }

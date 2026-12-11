@@ -9,6 +9,7 @@ export abstract class ModalDialog {
   private title: string;
   private width: number;
   private built = false;
+  private opener: HTMLElement | null = null;
   private captureHandler: ((e: KeyboardEvent) => void) | null = null;
 
   constructor(title: string, width: number) {
@@ -25,6 +26,9 @@ export abstract class ModalDialog {
 
     this.dialog = document.createElement('div');
     this.dialog.className = 'dialog-wrap';
+    this.dialog.setAttribute('role', 'dialog');
+    this.dialog.setAttribute('aria-modal', 'true');
+    this.dialog.setAttribute('aria-label', this.title);
     this.dialog.style.width = `${this.width}px`;
 
     // 타이틀 바
@@ -34,6 +38,7 @@ export abstract class ModalDialog {
 
     const closeBtn = document.createElement('button');
     closeBtn.className = 'dialog-close';
+    closeBtn.setAttribute('aria-label', '닫기');
     closeBtn.textContent = '\u00D7'; // ×
     closeBtn.addEventListener('click', () => this.hide());
     titleBar.appendChild(closeBtn);
@@ -77,6 +82,8 @@ export abstract class ModalDialog {
 
   show(): void {
     this.build();
+    if (this.overlay.isConnected) return;
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.appendChild(this.overlay);
 
     // document capture 단계에서 키 이벤트를 가로채 편집 영역 도달 차단
@@ -84,12 +91,35 @@ export abstract class ModalDialog {
     this.captureHandler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isEditable = target instanceof HTMLInputElement
-        || target instanceof HTMLTextAreaElement;
+        || target instanceof HTMLTextAreaElement
+        || target instanceof HTMLSelectElement;
 
+      if (e.isComposing || e.keyCode === 229) {
+        e.stopPropagation();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const controls = Array.from(this.dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]'))
+          .filter(node => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length > 0);
+        e.stopPropagation();
+        e.preventDefault();
+        if (controls.length) {
+          const index = controls.indexOf(document.activeElement as HTMLElement);
+          const next = index < 0 ? (e.shiftKey ? controls.length - 1 : 0)
+            : (index + (e.shiftKey ? -1 : 1) + controls.length) % controls.length;
+          controls[next].focus();
+        }
+        return;
+      }
       if (e.key === 'Escape') {
         e.stopPropagation();
         e.preventDefault();
         this.hide();
+        return;
+      }
+      // A focused button keeps its own keyboard action instead of invoking Confirm.
+      if (target instanceof HTMLButtonElement && this.dialog.contains(target) && (e.key === 'Enter' || e.key === ' ')) {
+        e.stopPropagation();
         return;
       }
       if (e.key === 'Enter' && !isEditable) {
@@ -117,7 +147,12 @@ export abstract class ModalDialog {
       document.removeEventListener('keydown', this.captureHandler, true);
       this.captureHandler = null;
     }
+    const restore = this.overlay?.contains(document.activeElement);
+    const opener = this.opener;
+    this.opener = null;
     this.overlay?.remove();
+    // A successful command may already have moved focus back into the editor.
+    if (restore && opener?.isConnected) opener.focus({ preventScroll: true });
   }
 
   /** 서브클래스에서 본문 DOM을 생성 */
