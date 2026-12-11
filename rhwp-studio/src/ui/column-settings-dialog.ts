@@ -121,7 +121,15 @@ export class ColumnSettingsDialog extends ModalDialog {
     const type = Number(this.typeSelect.value);
     const sameWidth = this.sameWidthCheck.checked;
     const mm = this.spacingInput.valueAsNumber;
-    const spacingHu = mm === hwpunitToMm(original.spacing) ? original.spacing : mmToHwpunit(mm);
+    const keepsOriginalSpacing = mm === hwpunitToMm(original.spacing);
+    const spacingHu = keepsOriginalSpacing ? original.spacing : mmToHwpunit(mm);
+    // A newly entered negative distance can round to the stored zero gap.
+    // Validate the input itself before deciding the dialog has no changes.
+    if (!Number.isFinite(mm) || (!keepsOriginalSpacing && (mm < 0 || spacingHu > 32767))) {
+      this.feedback.textContent = '단 간격을 입력 범위 안의 숫자로 입력해 주세요.';
+      this.spacingInput.focus();
+      return false;
+    }
     if (count === Math.max(original.columnCount, 1) && type === original.columnType &&
         sameWidth === original.sameWidth && spacingHu === original.spacing) {
       return true;
@@ -129,11 +137,6 @@ export class ColumnSettingsDialog extends ModalDialog {
     if (!Number.isInteger(count) || count < 1 || count > 8) {
       this.feedback.textContent = '단 수는 1에서 8 사이의 정수로 입력해 주세요.';
       this.countInput.focus();
-      return false;
-    }
-    if (!Number.isFinite(mm) || (spacingHu !== original.spacing && (mm < 0 || spacingHu > 32767))) {
-      this.feedback.textContent = '단 간격을 입력 범위 안의 숫자로 입력해 주세요.';
-      this.spacingInput.focus();
       return false;
     }
     try {

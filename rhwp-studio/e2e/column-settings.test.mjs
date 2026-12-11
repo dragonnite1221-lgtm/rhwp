@@ -34,4 +34,26 @@ runTest('다단 설정의 원래 간격과 잘못된 입력 보호', async ({ pa
   current = await page.evaluate(() => window.__wasm.getColumnDef(0));
   assert(current.columnCount === 3 && current.spacing === 2288, '단 수만 변경하고 원래 간격 유지');
   assert(!(await page.$(confirm)), '성공한 뒤에만 확인 창 닫기');
+
+  await page.evaluate(async () => {
+    const { ColumnSettingsDialog } = await import('/src/ui/column-settings-dialog.ts');
+    window.__wasm.setColumnDef(0, 2, 0, 1, 0);
+    new ColumnSettingsDialog(window.__wasm, window.__eventBus, 0).show();
+    const [count, spacing] = document.querySelectorAll('.modal-overlay input[type=number]');
+    count.value = '3';
+    spacing.value = '-0.001';
+  });
+  await page.click(confirm);
+  assert(await page.$(confirm), '반올림하면 0이 되는 음수도 창을 닫지 않음');
+  assert(await page.$eval('.modal-overlay [role=alert]', el => el.textContent.includes('단 간격')), '간격 오류 표시');
+  current = await page.evaluate(() => window.__wasm.getColumnDef(0));
+  assert(current.columnCount === 2 && current.spacing === 0, '음수 입력으로 다른 설정도 바꾸지 않음');
+
+  await page.evaluate(() => {
+    document.querySelectorAll('.modal-overlay input[type=number]')[1].value = '0';
+  });
+  await page.click(confirm);
+  current = await page.evaluate(() => window.__wasm.getColumnDef(0));
+  assert(current.columnCount === 3 && current.spacing === 0, '실제로 0을 입력하면 함께 변경한 단 수 적용');
+  assert(!(await page.$(confirm)), '올바른 입력에서 창 닫기');
 });
