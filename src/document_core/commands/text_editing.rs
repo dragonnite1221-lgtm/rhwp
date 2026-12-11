@@ -850,6 +850,12 @@ impl DocumentCore {
             return Err(HwpError::RenderError(format!("구역 인덱스 {} 범위 초과", section_idx)));
         }
 
+        // HWP stores the column count in eight bits. Reject values that would
+        // otherwise wrap on export before changing the section or its raw data.
+        if !(1..=u16::from(u8::MAX)).contains(&column_count) {
+            return Err(HwpError::RenderError("단 개수는 1~255 사이여야 합니다.".to_string()));
+        }
+
         let col_type = match column_type {
             1 => ColumnType::Distribute,
             2 => ColumnType::Parallel,

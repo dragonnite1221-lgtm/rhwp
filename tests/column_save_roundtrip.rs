@@ -49,3 +49,19 @@ fn preserves_unedited_column_attribute_bits() {
     assert_eq!(saved.column_count, 2);
     assert_eq!(saved.raw_attr & ORIGINAL_UNEDITED_BITS, ORIGINAL_UNEDITED_BITS);
 }
+
+#[test]
+fn rejects_unrepresentable_column_counts_without_changing_document() {
+    let mut doc = editable_template();
+    doc.set_column_def_native(0, 3, 2, true, 2288).unwrap();
+    let original = saved_columns(&doc);
+
+    for count in [0, 256, 257, u16::MAX] {
+        assert!(doc.set_column_def_native(0, count, 0, true, 400).is_err(), "count={count}");
+        let saved = saved_columns(&doc);
+        assert_eq!(saved.column_count, original.column_count);
+        assert_eq!(saved.column_type, original.column_type);
+        assert_eq!(saved.spacing, original.spacing);
+        assert_eq!(saved.raw_attr, original.raw_attr);
+    }
+}
