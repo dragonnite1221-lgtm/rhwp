@@ -35,10 +35,11 @@ runTest('인쇄 PDF에서 섞여 있는 용지 크기·방향 유지', async ({ 
   try {
     await popup.waitForSelector('.page:last-child');
     await popup.setViewport({ width: 390, height: 720 });
-    const visible = await popup.$eval('.page', pages => pages.map(page => {
+    const visible = await popup.$$eval('.page', pages => pages.map(page => {
       const { left, right, width, height } = page.getBoundingClientRect();
       return { left, right, width, height };
     }));
+    assert(visible.length === sheets.length, '미리보기에도 원본 쪽 수가 모두 들어옴');
     visible.forEach((page, i) => {
       const [width, height] = sheets[i];
       assert(page.left >= 0 && page.right <= 390, (i + 1) + '쪽 미리보기 좌우가 화면에 들어옴');
