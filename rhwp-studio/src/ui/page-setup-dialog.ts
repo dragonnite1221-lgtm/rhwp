@@ -65,8 +65,13 @@ export class PageSetupDialog extends ModalDialog {
   }
 
   show(): void {
+    try {
+      this.pageDef = this.wasm.getPageDef(this.sectionIdx);
+    } catch {
+      alert('현재 구역의 용지 설정을 읽을 수 없어요. 문서를 확인한 뒤 다시 열어 주세요.');
+      return;
+    }
     super.show(); // build() → createBody() 호출
-    this.pageDef = this.wasm.getPageDef(this.sectionIdx);
     this.populateFields();
   }
 
