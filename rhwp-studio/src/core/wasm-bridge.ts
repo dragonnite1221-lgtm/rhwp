@@ -47,6 +47,7 @@ function substituteCssFontFamily(cssFont: string): string {
 export class WasmBridge {
   private doc: HwpDocument | null = null;
   private initialized = false;
+  private _documentSession = 0;
   private _fileName = 'document.hwp';
   private _currentFileHandle: FileSystemFileHandleLike | null = null;
 
@@ -77,6 +78,7 @@ export class WasmBridge {
   }
 
   loadDocument(data: Uint8Array, fileName?: string): DocumentInfo {
+    this._documentSession++;
     if (this.doc) {
       this.doc.free();
     }
@@ -131,6 +133,7 @@ export class WasmBridge {
   }
 
   createNewDocument(): DocumentInfo {
+    this._documentSession++;
     if (!this.doc) {
       // 아직 WASM 객체가 없으면 더미로 생성 (createEmpty → 즉시 교체)
       this.doc = HwpDocument.createEmpty();
@@ -141,6 +144,11 @@ export class WasmBridge {
     this.doc.setFileName(this._fileName);
     console.log(`[WasmBridge] 새 문서 생성: ${info.pageCount}페이지`);
     return info;
+  }
+
+  /** Changes when the loaded document is replaced, even with the same file name. */
+  get documentSession(): number {
+    return this._documentSession;
   }
 
   get fileName(): string {
@@ -1440,6 +1448,7 @@ export class WasmBridge {
   }
 
   dispose(): void {
+    this._documentSession++;
     if (this.doc) {
       this.doc.free();
       this.doc = null;
