@@ -875,7 +875,10 @@ impl DocumentCore {
                     let representable = same_width
                         || column_count <= 1
                         || cd.widths.len() == usize::from(column_count);
-                    if cd.raw_attr != 0 && representable {
+                    if !representable {
+                        return Err(HwpError::RenderError("단마다 다른 너비를 사용하려면 각 단의 너비가 필요합니다.".to_string()));
+                    }
+                    if cd.raw_attr != 0 {
                         if cd.column_count != column_count {
                             cd.raw_attr = (cd.raw_attr & !0x03fc) | ((column_count & 0xff) << 2);
                         }
@@ -909,6 +912,9 @@ impl DocumentCore {
 
         // 기존 ColumnDef가 없으면 첫 문단에 삽입
         if !found {
+            if !same_width && column_count > 1 {
+                return Err(HwpError::RenderError("단마다 다른 너비를 사용하려면 각 단의 너비가 필요합니다.".to_string()));
+            }
             let cd = ColumnDef {
                 column_count,
                 column_type: col_type,
