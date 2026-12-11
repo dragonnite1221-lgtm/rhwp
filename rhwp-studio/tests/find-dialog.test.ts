@@ -32,7 +32,7 @@ for (const change of ['query', 'case', 'edit', 'reopen', 'replace-document', 'no
     FindDialog.lastQuery = '';
     FindDialog.lastCaseSensitive = false;
     const eventBus = new EventBus();
-    const input = {getCursorPosition: () => ({sectionIndex:0,paragraphIndex:0,charOffset:0}), moveCursorTo() {}};
+    const input = {getCursorPosition: () => ({sectionIndex:0,paragraphIndex:0,charOffset:0}), moveCursorTo() { return true; }};
     const replaced: number[] = [], queries: string[] = [];
     const dialog = new FindDialog({eventBus, getInputHandler: () => input, wasm: {
       searchText(query: string) { queries.push(query); return {found:true,sec:0,para:0,charOffset:query === 'beta' ? 6 : 0,length:query.length}; },

@@ -248,9 +248,14 @@ export class FindDialog {
     );
 
     if (result.found) {
+      if (!this.navigateToHit(result)) {
+        this.clearHit();
+        this.statusLabel.style.color = '#c00';
+        this.statusLabel.textContent = '찾은 위치로 이동할 수 없어 바꾸지 않았습니다.';
+        return;
+      }
       this.currentHit = result;
       this.hitDocument = ih;
-      this.navigateToHit(result);
       if (result.wrapped) {
         this.statusLabel.style.color = '#0066cc';
         this.statusLabel.textContent = forward ? '맨 마지막입니다. 처음부터 계속합니다.' : '맨 처음입니다. 끝부터 계속합니다.';
@@ -264,9 +269,9 @@ export class FindDialog {
     }
   }
 
-  private navigateToHit(hit: SearchResult): void {
+  private navigateToHit(hit: SearchResult): boolean {
     const ih = this.services.getInputHandler();
-    if (!ih || !hit.found) return;
+    if (!ih || !hit.found) return false;
 
     // 검색 결과 위치로 커서 이동
     const startPos = {
@@ -281,7 +286,7 @@ export class FindDialog {
     };
 
     // 선택 영역으로 하이라이트: anchor → start, cursor → end
-    ih.moveCursorTo(startPos);
+    if (!ih.moveCursorTo(startPos)) return false;
     // setAnchor + moveTo로 선택 범위 지정
     const cursor = (ih as any).cursor;
     if (cursor) {
@@ -290,6 +295,7 @@ export class FindDialog {
     }
     // 캐럿 갱신 + 스크롤
     (ih as any).updateCaret?.();
+    return true;
   }
 
   private doReplace(): void {
