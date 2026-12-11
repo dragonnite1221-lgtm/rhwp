@@ -139,6 +139,14 @@ export class ColumnSettingsDialog extends ModalDialog {
       this.countInput.focus();
       return false;
     }
+    // This dialog has no per-column width or gap inputs. Do not submit
+    // settings that would need missing widths or silently ignore a new gap.
+    if (!sameWidth && count > 1 &&
+        (original.sameWidth || count !== original.columnCount || !keepsOriginalSpacing)) {
+      this.feedback.textContent = '단마다 너비가 다르면 이 창에서 단 수나 간격을 바꿀 수 없어요. 바꾸려면 너비 동일을 선택해 주세요.';
+      this.sameWidthCheck.focus();
+      return false;
+    }
     try {
       this.wasm.setColumnDef(this.sectionIdx, count, type, sameWidth ? 1 : 0, spacingHu);
     } catch (err) {

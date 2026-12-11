@@ -56,4 +56,20 @@ runTest('다단 설정의 원래 간격과 잘못된 입력 보호', async ({ pa
   current = await page.evaluate(() => window.__wasm.getColumnDef(0));
   assert(current.columnCount === 3 && current.spacing === 0, '실제로 0을 입력하면 함께 변경한 단 수 적용');
   assert(!(await page.$(confirm)), '올바른 입력에서 창 닫기');
+
+  await page.evaluate(async () => {
+    const { ColumnSettingsDialog } = await import('/src/ui/column-settings-dialog.ts');
+    window.__wasm.setColumnDef(0, 2, 0, 1, 2288);
+    new ColumnSettingsDialog(window.__wasm, window.__eventBus, 0).show();
+  });
+  const sameWidth = '.modal-overlay input[type=checkbox]';
+  await page.uncheck(sameWidth);
+  await page.click(confirm);
+  assert(await page.$(confirm), '단별 너비를 입력할 수 없어 확인 창 유지');
+  assert(await page.$eval(sameWidth, el => document.activeElement === el), '너비 동일로 초점 이동');
+  current = await page.evaluate(() => window.__wasm.getColumnDef(0));
+  assert(current.sameWidth && current.columnCount === 2 && current.spacing === 2288, '지원하지 않는 변경은 문서에 반영하지 않음');
+  await page.check(sameWidth);
+  await page.click(confirm);
+  assert(!(await page.$(confirm)), '너비 동일을 다시 선택하면 창 닫기');
 });
