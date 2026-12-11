@@ -60,6 +60,7 @@ export class GotoDialog extends ModalDialog {
     this.pageInput.type = 'number';
     this.pageInput.min = '1';
     this.pageInput.step = '1';
+    this.pageInput.dataset.modalEnterConfirm = 'true';
     this.pageInput.max = String(totalPages);
     this.pageInput.value = '1';
     this.pageInput.style.width = '80px';
