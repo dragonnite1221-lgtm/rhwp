@@ -52,6 +52,7 @@ export class PageSetupDialog extends ModalDialog {
   private heightInput!: HTMLInputElement;
   private dimensionError!: HTMLParagraphElement;
   private marginError!: HTMLParagraphElement;
+  private applyError!: HTMLParagraphElement;
   private landscapeRadios!: HTMLInputElement[];
   private bindingRadios!: HTMLInputElement[];
   private marginInputs!: Record<string, HTMLInputElement>;
@@ -188,6 +189,11 @@ export class PageSetupDialog extends ModalDialog {
     scopeRow.appendChild(scope);
     scopeRow.style.marginTop = '4px';
     body.appendChild(scopeRow);
+    this.applyError = document.createElement('p');
+    this.applyError.setAttribute('role', 'alert');
+    this.applyError.tabIndex = -1;
+    this.applyError.hidden = true;
+    body.appendChild(this.applyError);
 
     return body;
   }
@@ -195,6 +201,7 @@ export class PageSetupDialog extends ModalDialog {
   protected onConfirm(): void | false {
     const original = this.pageDef;
     this.marginError.hidden = true;
+    this.applyError.hidden = true;
     const landscape = this.landscapeRadios[1].checked;
     // The one-decimal display is only a preview; do not turn unchanged values back into coarser units.
     const read = (input: HTMLInputElement, exact: number) => {
@@ -261,10 +268,17 @@ export class PageSetupDialog extends ModalDialog {
       }
     }
 
-    const result = this.wasm.setPageDef(this.sectionIdx, newDef);
-    if (result.ok) {
-      this.eventBus.emit('document-changed');
+    let saved = false;
+    try {
+      saved = this.wasm.setPageDef(this.sectionIdx, newDef).ok === true;
+    } catch { /* Keep the form open when the document engine rejects the change. */ }
+    if (!saved) {
+      this.applyError.textContent = '용지 설정을 적용하지 못했어요. 다시 시도하거나 취소해 주세요.';
+      this.applyError.hidden = false;
+      this.applyError.focus();
+      return false;
     }
+    this.eventBus.emit('document-changed');
   }
 
   private populateFields(): void {
