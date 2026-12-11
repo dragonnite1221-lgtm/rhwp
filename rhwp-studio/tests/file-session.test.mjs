@@ -144,3 +144,37 @@ for (const mode of ['abort', 'empty', 'unsupported', 'success', 'error']) test('
   assert.equal(x.state.events.length, mode === 'success' ? 1 : 0);
   if (mode === 'success') { assert.equal(x.wasm.currentFileHandle, b); assert.equal(x.wasm.fileName, 'B.hwp'); }
 });
+
+test('an unfinished save does not race a second save to the same file', async () => {
+  const x = setup(), arrived = deferred(), release = deferred();
+  const committed = [];
+  let attempts = 0;
+  const handle = {
+    name: 'A.hwp',
+    async createWritable() {
+      const first = attempts++ === 0;
+      let bytes;
+      return {
+        async write(blob) { bytes = [...new Uint8Array(await blob.arrayBuffer())]; },
+        async close() {
+          if (first) { arrived.resolve(); await release.promise; }
+          committed.push(bytes);
+        },
+      };
+    },
+  };
+  x.wasm.currentFileHandle = handle;
+  let pickerCalls = 0;
+  x.win.showSaveFilePicker = async () => { pickerCalls++; return handle; };
+  const first = x.run('file:save');
+  await arrived.promise;
+  x.wasm.doc.bytes = new Uint8Array([2]);
+  await x.run('file:save-as');
+  assert.equal(pickerCalls, 0);
+  assert.equal(attempts, 1);
+  assert.match(x.state.alerts[0], /저장 중/);
+  release.resolve(); await first;
+  await x.run('file:save');
+  assert.deepEqual(committed, [[1], [2]]);
+  assert.deepEqual(x.state.downloads, []);
+});

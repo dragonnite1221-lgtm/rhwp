@@ -21,6 +21,9 @@ function isUserCancelError(e: unknown): boolean {
       && (e.name === 'AbortError' || e.name === 'NotAllowedError');
 }
 
+// File-system writes finish when their streams close, not when the user clicks Save.
+const activeSaves = new WeakSet<object>();
+
 function appendPrintStyle(doc: Document, widthMm: number, heightMm: number): void {
   const style = doc.createElement('style');
   style.textContent = `
@@ -157,6 +160,11 @@ export const fileCommands: CommandDef[] = [
     // #196: HWPX 출처는 저장 비활성화 (베타 단계, #197 완전 변환기 완료 시까지)
     canExecute: (ctx) => ctx.hasDocument && ctx.sourceFormat !== 'hwpx',
     async execute(services) {
+      if (activeSaves.has(services.wasm)) {
+        alert('아직 저장 중이에요. 첫 저장이 끝난 뒤 다시 저장해 주세요.');
+        return;
+      }
+      activeSaves.add(services.wasm);
       try {
         const session = services.wasm.documentSession;
         const saveName = services.wasm.fileName;
@@ -216,6 +224,8 @@ export const fileCommands: CommandDef[] = [
         const msg = err instanceof Error ? err.message : String(err);
         console.error('[file:save] 저장 실패:', msg);
         alert(`파일 저장에 실패했습니다:\n${msg}`);
+      } finally {
+        activeSaves.delete(services.wasm);
       }
     },
   },
@@ -227,6 +237,11 @@ export const fileCommands: CommandDef[] = [
     // HWPX 출처는 #196 정합 비활성 (file:save 와 동일).
     canExecute: (ctx) => ctx.hasDocument && ctx.sourceFormat !== 'hwpx',
     async execute(services) {
+      if (activeSaves.has(services.wasm)) {
+        alert('아직 저장 중이에요. 첫 저장이 끝난 뒤 다시 저장해 주세요.');
+        return;
+      }
+      activeSaves.add(services.wasm);
       try {
         const session = services.wasm.documentSession;
         const saveName = services.wasm.fileName;
@@ -278,6 +293,8 @@ export const fileCommands: CommandDef[] = [
         const msg = err instanceof Error ? err.message : String(err);
         console.error('[file:save-as] 저장 실패:', msg);
         alert(`파일 저장에 실패했습니다:\n${msg}`);
+      } finally {
+        activeSaves.delete(services.wasm);
       }
     },
   },
