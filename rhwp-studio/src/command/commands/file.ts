@@ -1,5 +1,5 @@
 import type { CommandDef } from '../types';
-import { PageSetupDialog } from '@/ui/page-setup-dialog';
+import { openPageSetup } from '../open-page-setup';
 import { AboutDialog } from '@/ui/about-dialog';
 import { showConfirm } from '@/ui/confirm-dialog';
 import { showSaveAs } from '@/ui/save-as-dialog';
@@ -208,10 +208,7 @@ export const fileCommands: CommandDef[] = [
     icon: 'icon-page-setup',
     shortcutLabel: 'F7',
     canExecute: (ctx) => ctx.hasDocument,
-    execute(services) {
-      const dialog = new PageSetupDialog(services.wasm, services.eventBus, 0);
-      dialog.show();
-    },
+    execute: openPageSetup,
   },
   {
     id: 'file:print',
