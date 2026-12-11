@@ -9,6 +9,7 @@ export abstract class ModalDialog {
   private title: string;
   private width: number;
   private built = false;
+  private opener: HTMLElement | null = null;
   private captureHandler: ((e: KeyboardEvent) => void) | null = null;
 
   constructor(title: string, width: number) {
@@ -25,6 +26,9 @@ export abstract class ModalDialog {
 
     this.dialog = document.createElement('div');
     this.dialog.className = 'dialog-wrap';
+    this.dialog.setAttribute('role', 'dialog');
+    this.dialog.setAttribute('aria-modal', 'true');
+    this.dialog.setAttribute('aria-label', this.title);
     this.dialog.style.width = `${this.width}px`;
 
     // 타이틀 바
@@ -34,6 +38,7 @@ export abstract class ModalDialog {
 
     const closeBtn = document.createElement('button');
     closeBtn.className = 'dialog-close';
+    closeBtn.setAttribute('aria-label', '닫기');
     closeBtn.textContent = '\u00D7'; // ×
     closeBtn.addEventListener('click', () => this.hide());
     titleBar.appendChild(closeBtn);
@@ -77,6 +82,8 @@ export abstract class ModalDialog {
 
   show(): void {
     this.build();
+    if (this.overlay.isConnected) return;
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.appendChild(this.overlay);
 
     // document capture 단계에서 키 이벤트를 가로채 편집 영역 도달 차단
@@ -140,7 +147,12 @@ export abstract class ModalDialog {
       document.removeEventListener('keydown', this.captureHandler, true);
       this.captureHandler = null;
     }
+    const restore = this.overlay?.contains(document.activeElement);
+    const opener = this.opener;
+    this.opener = null;
     this.overlay?.remove();
+    // A successful command may already have moved focus back into the editor.
+    if (restore && opener?.isConnected) opener.focus({ preventScroll: true });
   }
 
   /** 서브클래스에서 본문 DOM을 생성 */
