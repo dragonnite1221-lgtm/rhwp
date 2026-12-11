@@ -1,0 +1,51 @@
+use rhwp::model::control::Control;
+use rhwp::model::page::{ColumnDef, ColumnType};
+use rhwp::wasm_api::HwpDocument;
+use rhwp::{parse_document, serialize_document, DocumentCore};
+
+fn editable_template() -> DocumentCore {
+    let mut doc = DocumentCore::new_empty();
+    doc.create_blank_document_native().unwrap();
+    doc
+}
+
+fn saved_columns(doc: &DocumentCore) -> ColumnDef {
+    let bytes = doc.export_hwp_native().unwrap();
+    let reopened = parse_document(&bytes).unwrap();
+    HwpDocument::find_initial_column_def(&reopened.sections[0].paragraphs)
+}
+
+#[test]
+fn saves_changed_column_count_type_and_spacing() {
+    let mut doc = editable_template();
+    doc.set_column_def_native(0, 3, 2, true, 2288).unwrap();
+
+    let saved = saved_columns(&doc);
+    assert_eq!(saved.column_count, 3);
+    assert_eq!(saved.column_type, ColumnType::Parallel);
+    assert!(saved.same_width);
+    assert_eq!(saved.spacing, 2288);
+}
+
+#[test]
+fn preserves_unedited_column_attribute_bits() {
+    let bytes = editable_template().export_hwp_native().unwrap();
+    let mut parsed = parse_document(&bytes).unwrap();
+    const ORIGINAL_UNEDITED_BITS: u16 = 0x8400;
+    let original = parsed.sections[0].paragraphs.iter_mut()
+        .flat_map(|p| p.controls.iter_mut())
+        .find_map(|control| match control {
+            Control::ColumnDef(value) => Some(value),
+            _ => None,
+        }).expect("template has an initial column control");
+    original.raw_attr |= ORIGINAL_UNEDITED_BITS;
+    parsed.sections[0].raw_stream = None;
+
+    let bytes = serialize_document(&parsed).unwrap();
+    let mut doc = DocumentCore::from_bytes(&bytes).unwrap();
+    doc.set_column_def_native(0, 2, 0, true, 0).unwrap();
+
+    let saved = saved_columns(&doc);
+    assert_eq!(saved.column_count, 2);
+    assert_eq!(saved.raw_attr & ORIGINAL_UNEDITED_BITS, ORIGINAL_UNEDITED_BITS);
+}

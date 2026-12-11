@@ -862,6 +862,30 @@ impl DocumentCore {
         for para in paragraphs.iter_mut() {
             for ctrl in para.controls.iter_mut() {
                 if let Control::ColumnDef(ref mut cd) = ctrl {
+                    // HWP serialization reuses nonzero raw attributes. Keep
+                    // unchanged and unknown bits, but update the edited fields.
+                    // Do not advertise an unequal-width shape whose per-column
+                    // records are not present; editing custom widths is separate.
+                    let representable = same_width
+                        || column_count <= 1
+                        || cd.widths.len() == usize::from(column_count);
+                    if cd.raw_attr != 0 && representable {
+                        if cd.column_count != column_count {
+                            cd.raw_attr = (cd.raw_attr & !0x03fc) | ((column_count & 0xff) << 2);
+                        }
+                        if cd.column_type != col_type {
+                            let encoded = match col_type {
+                                ColumnType::Distribute => 1,
+                                ColumnType::Parallel => 2,
+                                _ => 0,
+                            };
+                            cd.raw_attr = (cd.raw_attr & !0x0003) | encoded;
+                        }
+                        if cd.same_width != same_width {
+                            cd.raw_attr = (cd.raw_attr & !0x1000) | (u16::from(same_width) << 12);
+                        }
+                    }
+
                     cd.column_count = column_count;
                     cd.column_type = col_type;
                     cd.same_width = same_width;
