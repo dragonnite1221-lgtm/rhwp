@@ -129,14 +129,21 @@ export class GotoDialog extends ModalDialog {
     // 이름순 정렬
     bookmarks.sort((a, b) => a.name.localeCompare(b.name));
     for (const bm of bookmarks) {
-      const item = document.createElement('div');
+      const item = document.createElement('button');
+      item.type = 'button';
       item.className = 'goto-bookmark-item';
+      item.setAttribute('aria-pressed', 'false');
       item.textContent = bm.name || '(이름 없음)';
-      item.addEventListener('click', () => {
-        this.bookmarkList.querySelectorAll('.goto-bookmark-item').forEach(el => el.classList.remove('selected'));
+      item.addEventListener('click', (event) => {
+        this.bookmarkList.querySelectorAll('.goto-bookmark-item').forEach(el => {
+          el.classList.remove('selected');
+          el.setAttribute('aria-pressed', 'false');
+        });
         item.classList.add('selected');
+        item.setAttribute('aria-pressed', 'true');
         this.selectedBookmark = bm;
         this.bookmarkStatus.textContent = '';
+        if (event.detail === 0 && this.moveToBookmark()) this.hide();
       });
       item.addEventListener('dblclick', () => {
         this.selectedBookmark = bm;

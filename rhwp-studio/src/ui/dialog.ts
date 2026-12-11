@@ -84,12 +84,35 @@ export abstract class ModalDialog {
     this.captureHandler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isEditable = target instanceof HTMLInputElement
-        || target instanceof HTMLTextAreaElement;
+        || target instanceof HTMLTextAreaElement
+        || target instanceof HTMLSelectElement;
 
+      if (e.isComposing || e.keyCode === 229) {
+        e.stopPropagation();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const controls = Array.from(this.dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]'))
+          .filter(node => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length > 0);
+        e.stopPropagation();
+        e.preventDefault();
+        if (controls.length) {
+          const index = controls.indexOf(document.activeElement as HTMLElement);
+          const next = index < 0 ? (e.shiftKey ? controls.length - 1 : 0)
+            : (index + (e.shiftKey ? -1 : 1) + controls.length) % controls.length;
+          controls[next].focus();
+        }
+        return;
+      }
       if (e.key === 'Escape') {
         e.stopPropagation();
         e.preventDefault();
         this.hide();
+        return;
+      }
+      // A focused button keeps its own keyboard action instead of invoking Confirm.
+      if (target instanceof HTMLButtonElement && this.dialog.contains(target) && (e.key === 'Enter' || e.key === ' ')) {
+        e.stopPropagation();
         return;
       }
       if (e.key === 'Enter' && !isEditable) {
