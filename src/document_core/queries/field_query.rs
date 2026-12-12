@@ -25,6 +25,13 @@ pub enum NestedEntry {
     TextBox { control_index: usize, para_index: usize },
 }
 
+mod virtual_cell_id;
+use virtual_cell_id::{resolve_virtual_field_id_collisions, virtual_cell_field_id};
+
+mod field_removal_support;
+mod field_marker_offsets;
+use field_removal_support::{find_field_ctrl_idx_in_para, remove_field_in_para, rebuild_char_offsets};
+
 /// 필드 검색 결과
 #[derive(Debug)]
 pub struct FieldInfo {
@@ -34,6 +41,11 @@ pub struct FieldInfo {
     pub value: String,
     /// field_ranges에서의 인덱스
     pub field_range_index: usize,
+    /// 실제 Field 컨트롤이 아니라 표 셀 자체의 field_name에서 합성한 값인가.
+    /// `field.ctrl_id == 0`은 이 구분에 쓸 수 없다: HWP3/HWPX 파서가
+    /// `Field::default()`로 만드는 실제 필드(메일머지, 색인 표시, HWPX
+    /// FIELD_BEGIN 등)도 ctrl_id를 명시적으로 채우지 않아 그대로 0이다.
+    pub is_virtual_cell_field: bool,
 }
 
 impl DocumentCore {
@@ -50,6 +62,7 @@ impl DocumentCore {
                 collect_fields_from_paragraph(para, &loc, &mut result);
             }
         }
+        resolve_virtual_field_id_collisions(&mut result);
         result
     }
 
@@ -77,12 +90,8 @@ impl DocumentCore {
     /// getFieldValue: field_id로 필드 값 조회
     pub fn get_field_value_by_id(&self, field_id: u32) -> Result<String, HwpError> {
         let fields = self.collect_all_fields();
-        for fi in &fields {
-            if fi.field.field_id == field_id {
-                return Ok(format!("{{\"ok\":true,\"value\":{}}}", json_escape(&fi.value)));
-            }
-        }
-        Err(HwpError::InvalidField(format!("필드 ID {} 없음", field_id)))
+        let fi = find_field_by_id(&fields, field_id)?;
+        Ok(format!("{{\"ok\":true,\"value\":{}}}", json_escape(&fi.value)))
     }
 
     /// getFieldValueByName: 필드 이름으로 값 조회
@@ -106,15 +115,31 @@ impl DocumentCore {
     pub fn set_field_value_by_id(&mut self, field_id: u32, value: &str) -> Result<String, HwpError> {
         // 먼저 필드 위치 찾기
         let fields = self.collect_all_fields();
-        let fi = fields.iter().find(|f| f.field.field_id == field_id)
-            .ok_or_else(|| HwpError::InvalidField(format!("필드 ID {} 없음", field_id)))?;
+        let fi = find_field_by_id(&fields, field_id)?;
 
         let location = fi.location.clone();
         let fri = fi.field_range_index;
         let old_value = fi.value.clone();
+        let is_cell_field = fi.is_virtual_cell_field;
 
         let section_index = location.section_index;
-        self.set_field_text_at(&location, fri, value)?;
+        if is_cell_field {
+            // 가상 셀 필드: 이 위치에는 실제 FIELD_BEGIN/END로 만들어진
+            // field_ranges가 없다 (셀의 field_name에서 합성한 값일 뿐이다).
+            // 그런데도 아래처럼 일반 field_ranges 경로(set_field_text_at)로
+            // 처리하면, 우연히 이 문단(nested_path가 가리키는 셀 문단)에
+            // 존재하는 *다른* field_range를 field_range_index=0 으로 잘못
+            // 골라 그 필드를 덮어쓰거나, field_ranges가 아예 없으면
+            // "field_range 인덱스 초과" 오류로 실패한다. 셀의 첫 문단
+            // 텍스트를 직접 교체하는 set_cell_field_text를 써야 한다
+            // (set_field_value_by_name이 이미 이렇게 분기하고 있었다).
+            self.set_cell_field_text(&location, value)?;
+            if let Some(sec) = self.document.sections.get_mut(section_index) {
+                sec.raw_stream = None;
+            }
+        } else {
+            self.set_field_text_at(&location, fri, value)?;
+        }
         self.recompose_section(section_index);
 
         Ok(format!(
@@ -136,7 +161,7 @@ impl DocumentCore {
         let location = fi.location.clone();
         let fri = fi.field_range_index;
         let old_value = fi.value.clone();
-        let is_cell_field = fi.field.ctrl_id == 0; // 가상 셀 필드
+        let is_cell_field = fi.is_virtual_cell_field;
 
         let section_index = location.section_index;
 
@@ -226,10 +251,11 @@ impl DocumentCore {
                     let cell = table.cells.get_mut(*cell_index)
                         .ok_or_else(|| HwpError::InvalidField(
                             format!("경로[{}]: 셀 인덱스 {} 초과", last_idx, cell_index)))?;
-                    if let Some(cell_para) = cell.paragraphs.first_mut() {
-                        cell_para.text = value.to_string();
-                        rebuild_char_offsets(cell_para);
-                    }
+                    let cell_para = cell.paragraphs.first_mut()
+                        .ok_or_else(|| HwpError::InvalidField(
+                            format!("경로[{}]: 셀 {}에 문단이 없어 값을 쓸 수 없음", last_idx, cell_index)))?;
+                    cell_para.text = value.to_string();
+                    rebuild_char_offsets(cell_para);
                     Ok(())
                 } else {
                     Err(HwpError::InvalidField(
@@ -242,10 +268,6 @@ impl DocumentCore {
 
     /// 필드 위치에서 텍스트를 교체한다.
     fn set_field_text_at(&mut self, location: &FieldLocation, field_range_index: usize, value: &str) -> Result<(), HwpError> {
-        // raw_stream 무효화: 직렬화 시 수정된 모델을 사용하도록 강제
-        if let Some(sec) = self.document.sections.get_mut(location.section_index) {
-            sec.raw_stream = None;
-        }
         let para = self.get_para_mut_at_location(location)?;
         let fr = para.field_ranges.get(field_range_index)
             .ok_or_else(|| HwpError::InvalidField("field_range 인덱스 초과".into()))?
@@ -253,6 +275,29 @@ impl DocumentCore {
 
         // 필드 범위 내 텍스트 교체
         let text_chars: Vec<char> = para.text.chars().collect();
+        // field_ranges는 파일에서 파싱된 값을 그대로 담고 있어 신뢰할 수 없다
+        // (손상되었거나 조작된 문서일 수 있다). start/end가 실제 텍스트 길이를
+        // 벗어나거나 start > end이면 아래 슬라이싱(`text_chars[..start]`,
+        // `text_chars[end..]`)이 범위를 벗어나 panic한다 -- 여기서 먼저
+        // 검증해 잘못된 입력을 명확한 오류로 바꾼다. 이 검증(그리고 위
+        // field_range 인덱스 조회)은 반드시 raw_stream을 지우기 *전에*
+        // 끝나야 한다: 여기서 실패해 Err를 반환하면 모델은 전혀 바뀌지
+        // 않는데, raw_stream만 먼저 지워버리면 다음 저장 시 (변경되지
+        // 않은) 모델에서 다시 직렬화하게 되어 원본 바이트가 아닌, 손실
+        // 가능성이 있는 재직렬화 결과로 대체되어 버린다.
+        if fr.start_char_idx > fr.end_char_idx || fr.end_char_idx > text_chars.len() {
+            return Err(HwpError::InvalidField(format!(
+                "field_range 범위가 유효하지 않음: start={}, end={}, 텍스트 길이={}",
+                fr.start_char_idx, fr.end_char_idx, text_chars.len()
+            )));
+        }
+
+        // raw_stream 무효화: 여기부터는 실제로 모델을 변경하므로, 직렬화 시
+        // 수정된 모델을 사용하도록 강제한다.
+        if let Some(sec) = self.document.sections.get_mut(location.section_index) {
+            sec.raw_stream = None;
+        }
+        let para = self.get_para_mut_at_location(location)?;
         let before: String = text_chars[..fr.start_char_idx].iter().collect();
         let after: String = text_chars[fr.end_char_idx..].iter().collect();
         para.text = format!("{}{}{}", before, value, after);
@@ -266,15 +311,58 @@ impl DocumentCore {
             current_fr.end_char_idx = new_end;
         }
 
-        // 이후 필드 범위들의 위치 조정
+        // 이후/외부 필드 범위들의 위치 조정.
+        //
+        // "외부(포함하는) 필드"인지 판정할 때 경계값(start/end)만 보면 실제 중첩과
+        // "경계가 우연히 맞닿은, 관계없는 형제 필드"를 구분할 수 없다. 두 가지
+        // 대칭적인 오판 사례가 있다:
+        //   (a) 이미 닫힌 형제 필드 [0,4) 바로 뒤에 빈 대상 필드 [4,4)가 있을 때,
+        //       `other.start <= fr.start && other.end >= fr.end` 만으로는 앞선
+        //       형제 필드가 fr을 "포함한다"고 오판한다.
+        //   (b) fr이 자기 부모의 맨 앞에서 시작하는 빈 필드([p,p))일 때 — 예:
+        //       부모 [0,2) 안에 자식 [0,0) — 부모의 start(0)도 fr.end(0)와 같아서
+        //       "교체 구간 뒤에 완전히 위치한 필드"(other.start >= fr.end) 조건에도
+        //       걸려버려, 진짜 부모인데도 시작 위치까지 함께 밀려나 버린다.
+        //
+        // 두 오판 모두 파서(parser/body_text.rs의 field_stack)가 이미 암묵적으로
+        // 남겨 둔 두 가지 순서 정보로 구조적으로 해결할 수 있다. 진짜 중첩은
+        // "부모가 먼저 열리고 나중에 닫힌다"는 것과 동치이고, 이 열림/닫힘 순서는
+        // FieldRange 두 필드에 각각 그대로 남아 있다:
+        //   - 닫힌 순서 = field_ranges 배열의 인덱스. FIELD_BEGIN/FIELD_END는
+        //     스택(LIFO)으로 처리되므로 자식은 항상 부모보다 *먼저* 닫히고,
+        //     따라서 field_ranges 배열에도 항상 부모보다 **더 작은 인덱스**로
+        //     먼저 push된다 → 진짜 부모라면 other의 배열 인덱스(i)가 fr의 인덱스
+        //     (field_range_index)보다 커야 한다.
+        //   - 열린 순서 = control_idx (controls[] 안에서의 위치, FIELD_BEGIN을
+        //     만날 때마다 순서대로 배정됨). 부모는 자식보다 먼저 열리므로 항상
+        //     더 작은 control_idx를 가진다 → 진짜 부모라면 other의 control_idx가
+        //     fr의 control_idx보다 작아야 한다.
+        // 형제 관계에서는 이 두 순서 중 최소 하나가 반대로 뒤집힌다 — 앞선 형제는
+        // 배열 인덱스가 더 작고(닫힘이 더 빠름), 뒤따르는 형제는 control_idx가 더
+        // 크다(열림이 더 늦음) — 이므로 두 조건을 모두 요구하면 (a), (b) 두
+        // 오판 사례를 모두 구조적으로 배제할 수 있다.
         for (i, other_fr) in para.field_ranges.iter_mut().enumerate() {
             if i == field_range_index {
                 continue;
             }
-            if other_fr.start_char_idx >= fr.end_char_idx {
+            let is_genuine_parent = i > field_range_index
+                && other_fr.control_idx < fr.control_idx
+                && other_fr.start_char_idx <= fr.start_char_idx
+                && other_fr.end_char_idx >= fr.end_char_idx;
+            if is_genuine_parent {
+                // 진짜 부모 필드(fr보다 먼저 열리고 나중에 닫힌, 경계상으로도
+                // fr을 포함하는 필드)는 끝 위치만 delta만큼 보정한다. (수정 전에는
+                // 이 보정이 아예 누락되어 외부 필드의 end_char_idx가 교체 후 텍스트
+                // 길이를 초과한 채로 남아, 다음 슬라이스에서 panic으로 이어졌다.)
+                other_fr.end_char_idx = (other_fr.end_char_idx as isize + delta) as usize;
+            } else if other_fr.start_char_idx >= fr.end_char_idx {
+                // 교체 구간 뒤에 완전히 위치한 필드(진짜 부모가 아닌 것으로 이미
+                // 확인됨): 시작·끝 모두 이동
                 other_fr.start_char_idx = (other_fr.start_char_idx as isize + delta) as usize;
                 other_fr.end_char_idx = (other_fr.end_char_idx as isize + delta) as usize;
             }
+            // 그 외 (경계에 걸쳐 부분적으로만 겹치는 필드)는 조정하지 않고 기존
+            // 동작(변경 없음)을 유지한다.
         }
 
         // char_offsets 재생성: 컨트롤 문자(8 code unit)와 일반 문자(1~2 code unit) 반영
@@ -343,6 +431,12 @@ impl DocumentCore {
             .and_then(|s| s.paragraphs.get_mut(para_idx))
             .ok_or_else(|| HwpError::InvalidField("문단 위치 초과".into()))?;
         remove_field_in_para(para, char_offset)?;
+        // raw_stream 무효화: 원본 스트림이 남아있으면 serialize_section이
+        // 모델 변경을 무시하고 그 원본을 그대로 반환하므로, 여기서 지우지
+        // 않으면 방금 제거한 필드가 저장 시 다시 살아난다.
+        if let Some(sec) = self.document.sections.get_mut(section_idx) {
+            sec.raw_stream = None;
+        }
         self.recompose_section(section_idx);
         Ok(r#"{"ok":true}"#.to_string())
     }
@@ -387,6 +481,11 @@ impl DocumentCore {
             }
         };
         remove_field_in_para(para, char_offset)?;
+        // raw_stream 무효화: remove_field_at와 같은 이유로, 원본 스트림이
+        // 남아있으면 이 제거가 직렬화 시 유실된다.
+        if let Some(sec) = self.document.sections.get_mut(section_idx) {
+            sec.raw_stream = None;
+        }
         self.recompose_section(section_idx);
         Ok(r#"{"ok":true}"#.to_string())
     }
@@ -531,6 +630,24 @@ impl DocumentCore {
     }
 }
 
+/// field_id로 필드를 찾는다. 정확히 하나만 일치해야 한다: 둘 이상 일치하면
+/// (해시 충돌 또는 조작된 문서로 인한 잔여 위험) 첫 항목을 임의로 반환하는
+/// 대신 명확한 오류를 반환한다 -- 어느 위치의 값을 반환할지 알 수 없는
+/// 상태에서 조용히 잘못된 값을 돌려주는 것보다 안전하다.
+fn find_field_by_id(fields: &[FieldInfo], field_id: u32) -> Result<&FieldInfo, HwpError> {
+    let mut matches = fields.iter().filter(|fi| fi.field.field_id == field_id);
+    let first = matches
+        .next()
+        .ok_or_else(|| HwpError::InvalidField(format!("필드 ID {} 없음", field_id)))?;
+    if matches.next().is_some() {
+        return Err(HwpError::InvalidField(format!(
+            "필드 ID {} 가 둘 이상의 위치와 일치함 (내부 ID 충돌)",
+            field_id
+        )));
+    }
+    Ok(first)
+}
+
 /// 문단 내 커서 위치의 필드 범위 정보를 JSON으로 반환한다.
 fn field_info_at_in_para(para: &Paragraph, char_offset: usize) -> String {
     for fr in &para.field_ranges {
@@ -583,6 +700,7 @@ fn collect_fields_from_paragraph(
                 location: base_location.clone(),
                 value,
                 field_range_index: fri,
+                is_virtual_cell_field: false,
             });
         }
     }
@@ -607,7 +725,7 @@ fn collect_fields_from_paragraph(
                         result.push(FieldInfo {
                             field: Field {
                                 ctrl_id: 0,
-                                field_id: (ci as u32) << 16 | cell_i as u32,
+                                field_id: virtual_cell_field_id(&loc),
                                 field_type: FieldType::ClickHere,
                                 command: String::new(),
                                 properties: 0,
@@ -618,6 +736,7 @@ fn collect_fields_from_paragraph(
                             location: loc,
                             value,
                             field_range_index: 0,
+                            is_virtual_cell_field: true,
                         });
                     }
                     for (pi, cell_para) in cell.paragraphs.iter().enumerate() {
@@ -675,136 +794,7 @@ fn field_location_json(loc: &FieldLocation) -> String {
     }
 }
 
-impl DocumentCore {
-    /// 본문 문단에서 커서 위치의 필드 컨트롤 인덱스를 찾는다.
-    fn find_field_control_idx(
-        &self, section_idx: usize, para_idx: usize, char_offset: usize,
-        _cell_path: Option<(usize, usize, usize)>,
-    ) -> Option<usize> {
-        let para = self.document.sections.get(section_idx)?
-            .paragraphs.get(para_idx)?;
-        find_field_ctrl_idx_in_para(para, char_offset)
-    }
-
-    /// 셀/글상자 내 문단에서 커서 위치의 필드 컨트롤 인덱스를 찾는다.
-    fn find_field_control_idx_in_cell(
-        &self, section_idx: usize, parent_para_idx: usize, control_idx: usize,
-        cell_idx: usize, cell_para_idx: usize, char_offset: usize, is_textbox: bool,
-    ) -> Option<usize> {
-        let host = self.document.sections.get(section_idx)?
-            .paragraphs.get(parent_para_idx)?;
-        let ctrl = host.controls.get(control_idx)?;
-        let para = if is_textbox {
-            if let Control::Shape(shape) = ctrl {
-                let tb = shape.drawing()?.text_box.as_ref()?;
-                tb.paragraphs.get(cell_para_idx)?
-            } else { return None; }
-        } else {
-            if let Control::Table(table) = ctrl {
-                table.cells.get(cell_idx)?.paragraphs.get(cell_para_idx)?
-            } else { return None; }
-        };
-        find_field_ctrl_idx_in_para(para, char_offset)
-    }
-}
-
-/// 문단에서 커서 위치의 ClickHere 필드 컨트롤 인덱스를 반환한다.
-fn find_field_ctrl_idx_in_para(para: &Paragraph, char_offset: usize) -> Option<usize> {
-    for fr in &para.field_ranges {
-        if let Some(Control::Field(field)) = para.controls.get(fr.control_idx) {
-            if field.field_type != FieldType::ClickHere { continue; }
-            if char_offset >= fr.start_char_idx && char_offset <= fr.end_char_idx {
-                return Some(fr.control_idx);
-            }
-        }
-    }
-    None
-}
-
-/// 문단 내 커서 위치의 누름틀 필드를 제거한다 (FieldRange만 삭제, 텍스트 유지).
-fn remove_field_in_para(para: &mut Paragraph, char_offset: usize) -> Result<(), HwpError> {
-    let idx = para.field_ranges.iter().position(|fr| {
-        if let Some(Control::Field(field)) = para.controls.get(fr.control_idx) {
-            if field.field_type != FieldType::ClickHere {
-                return false;
-            }
-            char_offset >= fr.start_char_idx && char_offset <= fr.end_char_idx
-        } else {
-            false
-        }
-    });
-    match idx {
-        Some(i) => {
-            para.field_ranges.remove(i);
-            Ok(())
-        }
-        None => Err(HwpError::InvalidField("커서 위치에 누름틀 필드 없음".into())),
-    }
-}
-
 /// 문자열을 JSON 이스케이프한다.
-/// 문단의 char_offsets를 컨트롤/필드/텍스트 배치 순서에 맞게 재생성한다.
-///
-/// 원본 char_offsets에서 컨트롤 배치 패턴을 보존하면서,
-/// 텍스트 길이 변경(필드 값 삽입)에 맞게 오프셋을 재계산한다.
-fn rebuild_char_offsets(para: &mut Paragraph) {
-    let text_chars: Vec<char> = para.text.chars().collect();
-    let text_len = text_chars.len();
-
-    if text_len == 0 {
-        para.char_offsets = Vec::new();
-        return;
-    }
-
-    // 원본 char_offsets에서 첫 문자 이전 컨트롤 수 추정
-    // (원본 gap / 8 = 컨트롤 수)
-    let ctrls_before_text = if !para.char_offsets.is_empty() {
-        para.char_offsets[0] as usize / 8
-    } else {
-        para.controls.len()
-    };
-
-    // FIELD_BEGIN: control_idx >= ctrls_before_text이고 start > 0인 필드의 시작 위치에 갭 필요
-    let mut field_begin_at: Vec<usize> = vec![0; text_len + 1];
-    for fr in &para.field_ranges {
-        if fr.control_idx >= ctrls_before_text && fr.start_char_idx > 0 {
-            let idx = fr.start_char_idx.min(text_len);
-            field_begin_at[idx] += 1;
-        }
-    }
-
-    // FIELD_END 수: field_ranges에서 end가 텍스트 범위 내인 것
-    let mut field_end_at: Vec<usize> = vec![0; text_len + 1];
-    for fr in &para.field_ranges {
-        let idx = fr.end_char_idx.min(text_len);
-        field_end_at[idx] += 1;
-    }
-
-    let mut offset: u32 = ctrls_before_text as u32 * 8;
-    let mut new_offsets = Vec::with_capacity(text_len);
-
-    for (i, ch) in text_chars.iter().enumerate() {
-        // 이 문자 앞에 FIELD_BEGIN 컨트롤 갭 삽입
-        offset += field_begin_at[i] as u32 * 8;
-        // 이 문자 앞에 FIELD_END 마커 갭 삽입
-        offset += field_end_at[i] as u32 * 8;
-
-        new_offsets.push(offset);
-
-        let char_size = match *ch {
-            '\t' => 8,
-            '\n' | '\u{00A0}' => 1,
-            c => {
-                let mut buf = [0u16; 2];
-                c.encode_utf16(&mut buf).len() as u32
-            }
-        };
-        offset += char_size;
-    }
-
-    para.char_offsets = new_offsets;
-}
-
 fn json_escape(s: &str) -> String {
     let mut result = String::with_capacity(s.len() + 2);
     result.push('"');
@@ -826,95 +816,14 @@ fn json_escape(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::control::{Control, Field, FieldType};
-    use crate::model::paragraph::{FieldRange, Paragraph};
-
-    fn make_field_control(ctrl_id: u32) -> Control {
-        Control::Field(Field {
-            field_type: FieldType::ClickHere,
-            command: String::new(),
-            properties: 0,
-            extra_properties: 0,
-            field_id: ctrl_id,
-            ctrl_id,
-            ctrl_data_name: None,
-            memo_index: 0,
-        })
-    }
-
-    #[test]
-    fn rebuild_preserves_mid_text_field_begin_gap() {
-        // Stream: [ColumnDef 8B] A(1) B(1) C(1) [FIELD_BEGIN 8B] X(1) Y(1) [FIELD_END 8B]
-        let mut para = Paragraph {
-            text: "ABCXY".into(),
-            controls: vec![
-                Control::ColumnDef(Default::default()),
-                make_field_control(100),
-            ],
-            field_ranges: vec![FieldRange {
-                start_char_idx: 3,
-                end_char_idx: 5,
-                control_idx: 1,
-            }],
-            char_offsets: vec![8, 9, 10, 19, 20],
-            ..Default::default()
-        };
-
-        rebuild_char_offsets(&mut para);
-
-        // A=8(+1) B=9(+1) C=10(+1) → gap 8 for FIELD_BEGIN → X=19(+1) Y=20
-        assert_eq!(para.char_offsets, vec![8, 9, 10, 19, 20]);
-    }
-
-    #[test]
-    fn rebuild_field_at_start_no_double_count() {
-        // FIELD_BEGIN is pre-text control (control_idx=0 < ctrls_before_text=1)
-        let mut para = Paragraph {
-            text: "XY".into(),
-            controls: vec![make_field_control(100)],
-            field_ranges: vec![FieldRange {
-                start_char_idx: 0,
-                end_char_idx: 2,
-                control_idx: 0,
-            }],
-            char_offsets: vec![8, 9],
-            ..Default::default()
-        };
-
-        rebuild_char_offsets(&mut para);
-
-        assert_eq!(para.char_offsets, vec![8, 9]);
-    }
-
-    #[test]
-    fn rebuild_after_set_field_creates_serializable_gap() {
-        // After set_field: "라벨: " [FIELD_BEGIN] "NEW" [FIELD_END]
-        let mut para = Paragraph {
-            text: "라벨: NEW".into(), // 7 chars: 라 벨 : ' ' N E W
-            controls: vec![
-                Control::ColumnDef(Default::default()),
-                make_field_control(200),
-            ],
-            field_ranges: vec![FieldRange {
-                start_char_idx: 4,
-                end_char_idx: 7,
-                control_idx: 1,
-            }],
-            // 원본 offsets (stale after text change, but char_offsets[0] still valid for ctrls_before_text)
-            char_offsets: vec![8, 9, 10, 11, 20, 21, 22],
-            ..Default::default()
-        };
-
-        rebuild_char_offsets(&mut para);
-
-        // ctrls_before_text = 8/8 = 1
-        // 라=8(+1) 벨=9(+1) :=10(+1) ' '=11(+1) → field_begin gap +8 → N=20(+1) E=21(+1) W=22
-        assert_eq!(para.char_offsets[0], 8);  // 라
-        assert_eq!(para.char_offsets[3], 11); // ' '
-        assert_eq!(para.char_offsets[4], 20); // N — 8-byte gap after ' ' for FIELD_BEGIN
-        let gap = para.char_offsets[4] as i64 - (para.char_offsets[3] as i64 + 1);
-        assert_eq!(gap, 8); // serializer needs exactly 8 code units for FIELD_BEGIN
-    }
-}
+mod tests;
+#[cfg(test)]
+mod parent_range_tests;
+#[cfg(test)]
+mod virtual_cell_id_tests;
+#[cfg(test)]
+mod virtual_cell_id_tests_resolution;
+#[cfg(test)]
+mod regression_tests;
+#[cfg(test)]
+mod regression_tests_edge_cases;

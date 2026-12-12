@@ -850,6 +850,12 @@ impl DocumentCore {
             return Err(HwpError::RenderError(format!("구역 인덱스 {} 범위 초과", section_idx)));
         }
 
+        // HWP stores the column count in eight bits. Reject values that would
+        // otherwise wrap on export before changing the section or its raw data.
+        if !(1..=u16::from(u8::MAX)).contains(&column_count) {
+            return Err(HwpError::RenderError("단 개수는 1~255 사이여야 합니다.".to_string()));
+        }
+
         let col_type = match column_type {
             1 => ColumnType::Distribute,
             2 => ColumnType::Parallel,
@@ -862,6 +868,33 @@ impl DocumentCore {
         for para in paragraphs.iter_mut() {
             for ctrl in para.controls.iter_mut() {
                 if let Control::ColumnDef(ref mut cd) = ctrl {
+                    // HWP serialization reuses nonzero raw attributes. Keep
+                    // unchanged and unknown bits, but update the edited fields.
+                    // Do not advertise an unequal-width shape whose per-column
+                    // records are not present; editing custom widths is separate.
+                    let representable = same_width
+                        || column_count <= 1
+                        || cd.widths.len() == usize::from(column_count);
+                    if !representable {
+                        return Err(HwpError::RenderError("단마다 다른 너비를 사용하려면 각 단의 너비가 필요합니다.".to_string()));
+                    }
+                    if cd.raw_attr != 0 {
+                        if cd.column_count != column_count {
+                            cd.raw_attr = (cd.raw_attr & !0x03fc) | ((column_count & 0xff) << 2);
+                        }
+                        if cd.column_type != col_type {
+                            let encoded = match col_type {
+                                ColumnType::Distribute => 1,
+                                ColumnType::Parallel => 2,
+                                _ => 0,
+                            };
+                            cd.raw_attr = (cd.raw_attr & !0x0003) | encoded;
+                        }
+                        if cd.same_width != same_width {
+                            cd.raw_attr = (cd.raw_attr & !0x1000) | (u16::from(same_width) << 12);
+                        }
+                    }
+
                     cd.column_count = column_count;
                     cd.column_type = col_type;
                     cd.same_width = same_width;
@@ -879,6 +912,9 @@ impl DocumentCore {
 
         // 기존 ColumnDef가 없으면 첫 문단에 삽입
         if !found {
+            if !same_width && column_count > 1 {
+                return Err(HwpError::RenderError("단마다 다른 너비를 사용하려면 각 단의 너비가 필요합니다.".to_string()));
+            }
             let cd = ColumnDef {
                 column_count,
                 column_type: col_type,
