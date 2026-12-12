@@ -21,6 +21,10 @@ function isUserCancelError(e: unknown): boolean {
       && (e.name === 'AbortError' || e.name === 'NotAllowedError');
 }
 
+// File-system writes finish when their streams close, not when the user clicks Save.
+const activeSaves = new WeakSet<object>();
+const latestOpen = new WeakMap<object, object>();
+
 function appendPrintStyle(doc: Document, widthMm: number, heightMm: number): void {
   const style = doc.createElement('style');
   style.textContent = `
@@ -128,20 +132,28 @@ export const fileCommands: CommandDef[] = [
     id: 'file:open',
     label: '열기',
     async execute(services) {
+      const request = {};
+      const session = services.wasm.documentSession;
+      latestOpen.set(services.wasm, request);
+      const isCurrent = () => latestOpen.get(services.wasm) === request
+        && services.wasm.documentSession === session;
       try {
         const handle = await pickOpenFileHandle(window as FileSystemWindowLike);
+        if (!isCurrent()) return;
         if (!handle) {
           document.getElementById('file-input')?.click();
           return;
         }
 
         const { bytes, name } = await readFileFromHandle(handle);
+        if (!isCurrent()) return;
         services.eventBus.emit('open-document-bytes', {
           bytes,
           fileName: name,
           fileHandle: handle,
         });
       } catch (err) {
+        if (!isCurrent() || (err instanceof DOMException && err.name === 'AbortError')) return;
         const msg = err instanceof Error ? err.message : String(err);
         console.error('[file:open] 열기 실패:', msg);
         alert(`파일 열기에 실패했습니다:\n${msg}`);
@@ -156,7 +168,13 @@ export const fileCommands: CommandDef[] = [
     // #196: HWPX 출처는 저장 비활성화 (베타 단계, #197 완전 변환기 완료 시까지)
     canExecute: (ctx) => ctx.hasDocument && ctx.sourceFormat !== 'hwpx',
     async execute(services) {
+      if (activeSaves.has(services.wasm)) {
+        alert('아직 저장 중이에요. 첫 저장이 끝난 뒤 다시 저장해 주세요.');
+        return;
+      }
+      activeSaves.add(services.wasm);
       try {
+        const session = services.wasm.documentSession;
         const saveName = services.wasm.fileName;
         const sourceFormat = services.wasm.getSourceFormat();
         const isHwpx = sourceFormat === 'hwpx';
@@ -174,6 +192,7 @@ export const fileCommands: CommandDef[] = [
             windowLike: window as FileSystemWindowLike,
           });
 
+          if (services.wasm.documentSession !== session) return;
           if (saveResult.method !== 'fallback') {
             services.wasm.currentFileHandle = saveResult.handle;
             services.wasm.fileName = saveResult.fileName;
@@ -188,12 +207,14 @@ export const fileCommands: CommandDef[] = [
           console.warn('[file:save] File System Access API 실패, 폴백:', e);
         }
 
+        if (services.wasm.documentSession !== session) return;
+
         // 2) 폴백: 새 문서인 경우 자체 파일이름 대화상자 표시
         let downloadName = saveName;
         if (services.wasm.isNewDocument) {
           const baseName = saveName.replace(/\.hwp$/i, '');
           const result = await showSaveAs(baseName);
-          if (!result) return;
+          if (!result || services.wasm.documentSession !== session) return;
           downloadName = result;
           services.wasm.fileName = downloadName;
         }
@@ -211,6 +232,8 @@ export const fileCommands: CommandDef[] = [
         const msg = err instanceof Error ? err.message : String(err);
         console.error('[file:save] 저장 실패:', msg);
         alert(`파일 저장에 실패했습니다:\n${msg}`);
+      } finally {
+        activeSaves.delete(services.wasm);
       }
     },
   },
@@ -222,7 +245,13 @@ export const fileCommands: CommandDef[] = [
     // HWPX 출처는 #196 정합 비활성 (file:save 와 동일).
     canExecute: (ctx) => ctx.hasDocument && ctx.sourceFormat !== 'hwpx',
     async execute(services) {
+      if (activeSaves.has(services.wasm)) {
+        alert('아직 저장 중이에요. 첫 저장이 끝난 뒤 다시 저장해 주세요.');
+        return;
+      }
+      activeSaves.add(services.wasm);
       try {
+        const session = services.wasm.documentSession;
         const saveName = services.wasm.fileName;
         const sourceFormat = services.wasm.getSourceFormat();
         const isHwpx = sourceFormat === 'hwpx';
@@ -239,6 +268,7 @@ export const fileCommands: CommandDef[] = [
             windowLike: window as FileSystemWindowLike,
             forceSaveAs: true,
           });
+          if (services.wasm.documentSession !== session) return;
           if (saveResult.method !== 'fallback') {
             services.wasm.currentFileHandle = saveResult.handle;
             services.wasm.fileName = saveResult.fileName;
@@ -250,10 +280,12 @@ export const fileCommands: CommandDef[] = [
           console.warn('[file:save-as] File System Access API 실패, 폴백:', e);
         }
 
+        if (services.wasm.documentSession !== session) return;
+
         // 폴백: 파일명 입력 → blob download
         const baseName = saveName.replace(/\.hwp$/i, '');
         const result = await showSaveAs(baseName);
-        if (!result) return;
+        if (!result || services.wasm.documentSession !== session) return;
         const downloadName = result;
         services.wasm.fileName = downloadName;
 
@@ -269,6 +301,8 @@ export const fileCommands: CommandDef[] = [
         const msg = err instanceof Error ? err.message : String(err);
         console.error('[file:save-as] 저장 실패:', msg);
         alert(`파일 저장에 실패했습니다:\n${msg}`);
+      } finally {
+        activeSaves.delete(services.wasm);
       }
     },
   },
