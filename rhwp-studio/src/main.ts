@@ -434,6 +434,7 @@ function setupEventListeners(): void {
 
 /** 문서 초기화 공통 시퀀스 (loadFile, createNewDocument 양쪽에서 사용) */
 async function initializeDocument(docInfo: DocumentInfo, displayName: string): Promise<void> {
+  eventBus.emit('document-replaced');
   const msg = sbMessage();
   try {
     console.log('[initDoc] 1. 폰트 로딩 시작');
