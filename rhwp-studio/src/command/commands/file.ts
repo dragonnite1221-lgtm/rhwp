@@ -23,6 +23,7 @@ function isUserCancelError(e: unknown): boolean {
 
 // File-system writes finish when their streams close, not when the user clicks Save.
 const activeSaves = new WeakSet<object>();
+const latestOpen = new WeakMap<object, object>();
 
 function appendPrintStyle(doc: Document, widthMm: number, heightMm: number): void {
   const style = doc.createElement('style');
@@ -131,21 +132,28 @@ export const fileCommands: CommandDef[] = [
     id: 'file:open',
     label: '열기',
     async execute(services) {
+      const request = {};
+      const session = services.wasm.documentSession;
+      latestOpen.set(services.wasm, request);
+      const isCurrent = () => latestOpen.get(services.wasm) === request
+        && services.wasm.documentSession === session;
       try {
         const handle = await pickOpenFileHandle(window as FileSystemWindowLike);
+        if (!isCurrent()) return;
         if (!handle) {
           document.getElementById('file-input')?.click();
           return;
         }
 
         const { bytes, name } = await readFileFromHandle(handle);
+        if (!isCurrent()) return;
         services.eventBus.emit('open-document-bytes', {
           bytes,
           fileName: name,
           fileHandle: handle,
         });
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!isCurrent() || (err instanceof DOMException && err.name === 'AbortError')) return;
         const msg = err instanceof Error ? err.message : String(err);
         console.error('[file:open] 열기 실패:', msg);
         alert(`파일 열기에 실패했습니다:\n${msg}`);

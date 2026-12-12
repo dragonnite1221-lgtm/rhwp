@@ -178,3 +178,40 @@ test('an unfinished save does not race a second save to the same file', async ()
   assert.deepEqual(committed, [[1], [2]]);
   assert.deepEqual(x.state.downloads, []);
 });
+
+test('open: delayed read cannot replace a new document', async () => {
+  const x = setup(), reached = deferred(), data = deferred();
+  const a = handle('slow.hwp');
+  a.getFile = () => { reached.resolve(); return data.promise; };
+  x.win.showOpenFilePicker = async () => [a];
+  const old = x.run('file:open');
+  await reached.promise;
+  await x.run('file:new-doc');
+  data.resolve(new File([new Uint8Array([5])], 'slow.hwp')); await old;
+  assert.equal(x.wasm.fileName, '새 문서.hwp');
+  assert.deepEqual(x.state.events.map(e => e[0]), ['create-new-document']);
+});
+
+test('open: earlier picker result cannot replace the latest selected file', async () => {
+  const x = setup(), chosen = deferred();
+  x.win.showOpenFilePicker = () => chosen.promise;
+  const old = x.run('file:open');
+  x.win.showOpenFilePicker = async () => [handle('Latest.hwp')];
+  await x.run('file:open');
+  chosen.resolve([handle('Earlier.hwp')]); await old;
+  assert.equal(x.wasm.fileName, 'Latest.hwp');
+  assert.equal(x.state.events.length, 1);
+});
+
+test('open: failed read from a replaced document does not show a stale alert', async () => {
+  const x = setup(), reached = deferred(), data = deferred();
+  const a = handle('slow.hwp');
+  a.getFile = () => { reached.resolve(); return data.promise; };
+  x.win.showOpenFilePicker = async () => [a];
+  const old = x.run('file:open');
+  await reached.promise;
+  x.wasm.loadDocument(new Uint8Array([2]), 'Dropped.hwp');
+  data.reject(new Error('file gone')); await old;
+  assert.deepEqual(x.state.alerts, []);
+  assert.equal(x.wasm.fileName, 'Dropped.hwp');
+});
