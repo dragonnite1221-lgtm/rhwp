@@ -44,12 +44,13 @@ impl DocumentCore {
         let cell_idx = table.cell_index_at(target_row as u16, target_col as u16)
             .ok_or_else(|| HwpError::RenderError("대상 셀이 없음".into()))?;
 
-        // 셀 값 조회 함수: 셀의 첫 문단 텍스트를 숫자로 파싱
-        let cells = &table.cells;
+        // 셀 값 조회 함수: 셀의 첫 문단 텍스트를 숫자로 파싱.
+        // 병합 표에서는 저장 순서가 행 우선 격자와 다르므로 격자로 셀을 찾고,
+        // 병합 영역은 시작 셀 좌표에서만 값을 읽어 중복 합산하지 않는다.
         let get_cell = |col: usize, row: usize| -> Option<f64> {
             if row >= row_count || col >= col_count { return None; }
-            let idx = row * col_count + col;
-            cells.get(idx)
+            table.cell_at(row as u16, col as u16)
+                .filter(|cell| usize::from(cell.row) == row && usize::from(cell.col) == col)
                 .and_then(|cell| cell.paragraphs.first())
                 .and_then(|p| parse_cell_number(&p.text))
         };

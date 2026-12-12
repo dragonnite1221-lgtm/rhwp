@@ -49,3 +49,14 @@ fn formula_targets_merged_anchor_without_flattening_storage() {
     assert_eq!(table(&core).cells[2].paragraphs[0].text, "8");
     assert_eq!(table(&core).cells[0].paragraphs[0].text, "11");
 }
+
+#[test]
+fn formula_references_read_merged_table_cells_by_grid_position() {
+    let mut core = core_with_table(true);
+    // Storage is [A1:B1 merged = 11, A2 = 21, B2 = 22]; row-major indexing would miss B2.
+    let result = core.evaluate_table_formula(0, 0, 0, 1, 0, "=B2", false).unwrap();
+    assert!(result.contains("\"result\":22"), "{result}");
+    // The merged A1:B1 value is counted once, at its anchor.
+    let result = core.evaluate_table_formula(0, 0, 0, 1, 0, "=SUM(A1:B1)", false).unwrap();
+    assert!(result.contains("\"result\":11"), "{result}");
+}
