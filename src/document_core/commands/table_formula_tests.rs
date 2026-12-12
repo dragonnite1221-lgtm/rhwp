@@ -17,8 +17,9 @@ fn core_with_table(merged: bool) -> DocumentCore {
     }
     table.rebuild_grid();
     let mut parent = Paragraph::new_empty();
-    parent.controls.push(Control::Table(table));
+    parent.controls.push(Control::Table(Box::new(table)));
     core.document.sections.push(Section { paragraphs: vec![parent], ..Default::default() });
+    core.composed.push(Vec::new()); // keep one composed slot per section for write recomposition
     core
 }
 
