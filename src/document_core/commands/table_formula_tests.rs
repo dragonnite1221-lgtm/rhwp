@@ -81,3 +81,29 @@ fn formatted_formula_writes_final_text_once_and_remains_readable() {
     assert!(write(&mut core, "=C1", None, true).is_err());
     assert_eq!(table(&core).cells[2].paragraphs[0].text, "12345.5");
 }
+
+#[test]
+fn formula_write_invalidates_table_measurement_and_reflows_cell() {
+    let mut core = core_with_table(false);
+    if let Control::Table(t) = &mut core.document.sections[0].paragraphs[0].controls[0] {
+        t.dirty = false;
+        t.cells[3].paragraphs[0].line_segs.clear();
+    }
+    core.evaluate_table_formula_formatted(0, 0, 0, 1, 1, "=123456789012345", true, None, true).unwrap();
+    let table = table(&core);
+    assert!(table.dirty, "a written result must invalidate cached table measurements");
+    let para = &table.cells[3].paragraphs[0];
+    assert_eq!(para.text, "123,456,789,012,345");
+    // 19 characters do not fit in the 1-inch cell: reflow must wrap them.
+    assert!(para.line_segs.len() > 1, "the written cell paragraph must be reflowed to the cell width");
+}
+
+#[test]
+fn formula_validation_without_write_keeps_table_measurement() {
+    let mut core = core_with_table(false);
+    if let Control::Table(t) = &mut core.document.sections[0].paragraphs[0].controls[0] {
+        t.dirty = false;
+    }
+    core.evaluate_table_formula(0, 0, 0, 1, 1, "=A1+B1", false).unwrap();
+    assert!(!table(&core).dirty);
+}

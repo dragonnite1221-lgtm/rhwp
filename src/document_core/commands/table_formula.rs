@@ -94,20 +94,29 @@ impl DocumentCore {
         if write_result {
             let section_mut = self.document.sections.get_mut(section_idx).unwrap();
             let para_mut = section_mut.paragraphs.get_mut(parent_para_idx).unwrap();
+            let mut wrote = false;
             if let Some(Control::Table(ref mut t)) = para_mut.controls.get_mut(control_idx) {
                 if let Some(cell) = t.cells.get_mut(cell_idx) {
                     if let Some(cell_para) = cell.paragraphs.first_mut() {
                         cell_para.text = display_number(result, decimals, group_thousands);
                         let new_len = cell_para.text.chars().count();
                         cell_para.char_offsets = (0..new_len).map(|i| i as u32).collect();
+                        wrote = true;
                     }
                 }
+                // 셀 내용이 바뀌었으므로 캐시된 표 측정을 무효화한다 (높이/쪽 나눔 재계산).
+                t.dirty = true;
+            }
+            if wrote {
+                // 셀 폭 기준으로 결과 문단을 다시 줄바꿈한다.
+                self.reflow_cell_paragraph(section_idx, parent_para_idx, control_idx, cell_idx, 0);
             }
             // raw_stream 무효화
             if let Some(sec) = self.document.sections.get_mut(section_idx) {
                 sec.raw_stream = None;
             }
             self.recompose_section(section_idx);
+            self.paginate_if_needed();
         }
 
         Ok(format!("{{\"ok\":true,\"result\":{},\"formula\":{}}}", result, json_escape(formula)))
