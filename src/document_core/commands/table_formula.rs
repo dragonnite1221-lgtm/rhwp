@@ -25,6 +25,27 @@ impl DocumentCore {
         formula: &str,
         write_result: bool,
     ) -> Result<String, HwpError> {
+        self.evaluate_table_formula_formatted(
+            section_idx, parent_para_idx, control_idx, target_row, target_col,
+            formula, write_result, None, false,
+        )
+    }
+
+    pub(crate) fn evaluate_table_formula_formatted(
+        &mut self,
+        section_idx: usize,
+        parent_para_idx: usize,
+        control_idx: usize,
+        target_row: usize,
+        target_col: usize,
+        formula: &str,
+        write_result: bool,
+        decimals: Option<u8>,
+        group_thousands: bool,
+    ) -> Result<String, HwpError> {
+        if decimals.is_some_and(|digits| digits > 2) {
+            return Err(HwpError::RenderError("지원하지 않는 소수 자릿수".into()));
+        }
         // 표 가져오기
         let section = self.document.sections.get(section_idx)
             .ok_or_else(|| HwpError::RenderError("구역 초과".into()))?;
@@ -65,6 +86,10 @@ impl DocumentCore {
         let result = crate::document_core::table_calc::evaluate_formula(formula, &ctx, &get_cell)
             .map_err(|e| HwpError::RenderError(format!("계산식 오류: {}", e)))?;
 
+        if !result.is_finite() {
+            return Err(HwpError::RenderError("계산식 결과가 유한한 숫자가 아닙니다.".into()));
+        }
+
         // 결과를 셀에 기록
         if write_result {
             let section_mut = self.document.sections.get_mut(section_idx).unwrap();
@@ -72,13 +97,7 @@ impl DocumentCore {
             if let Some(Control::Table(ref mut t)) = para_mut.controls.get_mut(control_idx) {
                 if let Some(cell) = t.cells.get_mut(cell_idx) {
                     if let Some(cell_para) = cell.paragraphs.first_mut() {
-                        // 정수이면 정수로, 아니면 소수점 표시
-                        let text = if result == result.trunc() && result.abs() < 1e15 {
-                            format!("{}", result as i64)
-                        } else {
-                            format!("{}", result)
-                        };
-                        cell_para.text = text;
+                        cell_para.text = display_number(result, decimals, group_thousands);
                         let new_len = cell_para.text.chars().count();
                         cell_para.char_offsets = (0..new_len).map(|i| i as u32).collect();
                     }
@@ -93,6 +112,31 @@ impl DocumentCore {
 
         Ok(format!("{{\"ok\":true,\"result\":{},\"formula\":{}}}", result, json_escape(formula)))
     }
+}
+
+fn display_number(value: f64, decimals: Option<u8>, group_thousands: bool) -> String {
+    let text = match decimals {
+        Some(digits) => format!("{value:.digits$}", digits = usize::from(digits)),
+        None if value == value.trunc() && value.abs() < 1e15 => (value as i64).to_string(),
+        None => value.to_string(),
+    };
+    if !group_thousands {
+        return text;
+    }
+
+    let (integer, fraction) = text.split_once('.').unwrap_or((&text, ""));
+    let digits = integer.trim_start_matches('-');
+    let mut grouped = String::with_capacity(text.len() + digits.len() / 3);
+    if integer.starts_with('-') { grouped.push('-'); }
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { grouped.push(','); }
+        grouped.push(ch);
+    }
+    if !fraction.is_empty() {
+        grouped.push('.');
+        grouped.push_str(fraction);
+    }
+    grouped
 }
 
 /// 셀 텍스트에서 숫자를 추출한다 (콤마 제거, 공백 무시).

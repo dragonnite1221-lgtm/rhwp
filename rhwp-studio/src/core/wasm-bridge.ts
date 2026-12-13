@@ -704,6 +704,12 @@ export class WasmBridge {
     return this.doc.evaluateTableFormula(sec, parentPara, controlIdx, targetRow, targetCol, formula, writeResult);
   }
 
+  writeFormattedTableFormula(sec: number, parentPara: number, controlIdx: number,
+    targetRow: number, targetCol: number, formula: string, decimals: number | undefined, groupThousands: boolean): string {
+    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+    return this.doc.writeFormattedTableFormula(sec, parentPara, controlIdx, targetRow, targetCol, formula, decimals, groupThousands);
+  }
+
   insertPicture(sec: number, paraIdx: number, charOffset: number,
                 imageData: Uint8Array, width: number, height: number,
                 naturalWidthPx: number, naturalHeightPx: number,

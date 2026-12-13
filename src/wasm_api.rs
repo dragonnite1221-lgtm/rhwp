@@ -4649,6 +4649,25 @@ impl HwpDocument {
             .map_err(|e| e.into())
     }
 
+    /// Evaluate and atomically write the final formatted value to the selected cell.
+    #[wasm_bindgen(js_name = writeFormattedTableFormula)]
+    pub fn write_formatted_table_formula(
+        &mut self,
+        section_idx: u32,
+        parent_para_idx: u32,
+        control_idx: u32,
+        target_row: u32,
+        target_col: u32,
+        formula: &str,
+        decimals: Option<u8>,
+        group_thousands: bool,
+    ) -> Result<String, JsValue> {
+        self.core.evaluate_table_formula_formatted(
+            section_idx as usize, parent_para_idx as usize, control_idx as usize,
+            target_row as usize, target_col as usize, formula, true, decimals, group_thousands,
+        ).map_err(|e| e.into())
+    }
+
     /// 표 셀에서 계산식을 실행한다.
     ///
     /// formula: "=SUM(A1:A5)", "=A1+B2*3" 등

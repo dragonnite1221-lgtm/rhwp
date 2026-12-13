@@ -61,3 +61,23 @@ fn formula_references_read_merged_table_cells_by_grid_position() {
     let result = core.evaluate_table_formula(0, 0, 0, 1, 0, "=SUM(A1:B1)", false).unwrap();
     assert!(result.contains("\"result\":11"), "{result}");
 }
+
+#[test]
+fn formatted_formula_writes_final_text_once_and_remains_readable() {
+    let mut core = core_with_table(true);
+    let write = |core: &mut DocumentCore, expr: &str, digits, grouping| {
+        core.evaluate_table_formula_formatted(0, 0, 0, 1, 1, expr, true, digits, grouping)
+    };
+    write(&mut core, "=12345", None, true).unwrap();
+    assert_eq!(table(&core).cells[2].paragraphs[0].text, "12,345");
+    assert_eq!(table(&core).cells[1].paragraphs[0].text, "21");
+    let lookup = core.evaluate_table_formula(0, 0, 0, 1, 0, "=B2+1", false).unwrap();
+    assert!(lookup.contains("\"result\":12346"), "{lookup}");
+    write(&mut core, "=-12345.5", Some(2), true).unwrap();
+    assert_eq!(table(&core).cells[2].paragraphs[0].text, "-12,345.50");
+    write(&mut core, "=12345.5", Some(1), false).unwrap();
+    assert_eq!(table(&core).cells[2].paragraphs[0].text, "12345.5");
+    assert!(write(&mut core, "=3", Some(3), true).is_err());
+    assert!(write(&mut core, "=C1", None, true).is_err());
+    assert_eq!(table(&core).cells[2].paragraphs[0].text, "12345.5");
+}
