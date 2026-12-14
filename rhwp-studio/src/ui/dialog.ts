@@ -4,6 +4,9 @@
  * DOM은 show() 호출 시 생성된다 (ES2022 class field 초기화 순서 이슈 방지).
  */
 export abstract class ModalDialog {
+  /** 열린 순서대로 쌓인 모달 (마지막이 최상위) */
+  private static openStack: ModalDialog[] = [];
+
   protected overlay!: HTMLDivElement;
   protected dialog!: HTMLDivElement;
   private title: string;
@@ -85,10 +88,14 @@ export abstract class ModalDialog {
     if (this.overlay.isConnected) return;
     this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.appendChild(this.overlay);
+    ModalDialog.openStack.push(this);
 
     // document capture 단계에서 키 이벤트를 가로채 편집 영역 도달 차단
     // input/textarea 내부의 일반 타이핑은 허용한다.
     this.captureHandler = (e: KeyboardEvent) => {
+      // 겹쳐 열린 모달(옵션 → 글꼴 세트 → 편집)은 모두 핸들러를 등록하므로
+      // 최상위 모달만 키보드를 처리한다. 아래 모달이 Tab 포커스를 빼앗지 않게 한다.
+      if (ModalDialog.openStack[ModalDialog.openStack.length - 1] !== this) return;
       const target = e.target as HTMLElement | null;
       const isEditable = target instanceof HTMLInputElement
         || target instanceof HTMLTextAreaElement
@@ -147,6 +154,8 @@ export abstract class ModalDialog {
       document.removeEventListener('keydown', this.captureHandler, true);
       this.captureHandler = null;
     }
+    const stackIndex = ModalDialog.openStack.indexOf(this);
+    if (stackIndex >= 0) ModalDialog.openStack.splice(stackIndex, 1);
     const restore = this.overlay?.contains(document.activeElement);
     const opener = this.opener;
     this.opener = null;
