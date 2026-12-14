@@ -128,7 +128,7 @@ impl DocumentCore {
 
 fn display_number(value: f64, decimals: Option<u8>, group_thousands: bool) -> String {
     let text = match decimals {
-        Some(digits) => format!("{value:.digits$}", digits = usize::from(digits)),
+        Some(digits) => format_fixed_half_away_from_zero(value, digits),
         None if value == value.trunc() && value.abs() < 1e15 => (value as i64).to_string(),
         None => value.to_string(),
     };
@@ -151,6 +151,27 @@ fn display_number(value: f64, decimals: Option<u8>, group_thousands: bool) -> St
     grouped
 }
 
+/// 고정 소수 자릿수로 반올림하되, 정확한 중간값(.5)은 0에서 먼 쪽으로 올린다.
+///
+/// Rust의 `{:.N}` 형식은 정확한 중간값을 짝수 쪽으로 반올림하므로(2.5 → "2",
+/// 0.125 → "0.12") 한컴/엑셀식 반올림(및 이전 대화상자의 toFixed/Math.round)과 다르다.
+/// f64 값이 N자리에서 정확히 중간값이려면 `value * 2^(N+1)`이 홀수 정수여야 하므로
+/// 그 경우만 정수 연산으로 직접 올리고, 나머지는 정확한 표준 형식을 그대로 쓴다.
+fn format_fixed_half_away_from_zero(value: f64, digits: u8) -> String {
+    let scaled = value * f64::from(1u32 << (u32::from(digits) + 1));
+    if scaled.fract() != 0.0 || scaled.abs() >= 9_007_199_254_740_992.0 || scaled % 2.0 == 0.0 {
+        return format!("{value:.digits$}", digits = usize::from(digits));
+    }
+    // value = m / 2^(N+1) (m 홀수) → value * 10^N = m * 5^N / 2, 분자는 홀수.
+    let m = scaled as i128;
+    let rounded = (m * 5i128.pow(u32::from(digits)) + m.signum()) / 2;
+    let width = usize::from(digits) + 1;
+    let magnitude = format!("{:0width$}", rounded.unsigned_abs(), width = width);
+    let (integer, fraction) = magnitude.split_at(magnitude.len() - usize::from(digits));
+    let sign = if rounded < 0 { "-" } else { "" };
+    if fraction.is_empty() { format!("{sign}{integer}") } else { format!("{sign}{integer}.{fraction}") }
+}
+
 /// 셀 텍스트에서 숫자를 추출한다 (콤마 제거, 공백 무시).
 fn parse_cell_number(text: &str) -> Option<f64> {
     let cleaned: String = text.chars()
@@ -169,6 +190,10 @@ fn json_escape(s: &str) -> String {
         match c {
             '"' => r.push_str("\\\""),
             '\\' => r.push_str("\\\\"),
+            '\n' => r.push_str("\\n"),
+            '\r' => r.push_str("\\r"),
+            '\t' => r.push_str("\\t"),
+            c if u32::from(c) < 0x20 => r.push_str(&format!("\\u{:04x}", u32::from(c))),
             _ => r.push(c),
         }
     }

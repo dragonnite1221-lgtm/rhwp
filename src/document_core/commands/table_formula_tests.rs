@@ -135,3 +135,34 @@ fn formula_write_with_wrapped_result_paginates_without_panicking() {
     assert!(para.line_segs.len() > 1, "the result must wrap for this test to cover multi-line cells");
     assert_eq!(composed_text(para), "123,456,789,012,345");
 }
+
+#[test]
+fn formatted_formula_rounds_exact_halves_away_from_zero() {
+    let mut core = core_with_table(false);
+    // Exact binary ties: Rust's `{:.N}` would give "2", "0.12", "-0.12", "0.4" and "1,234,568".
+    for (expr, digits, expected) in [
+        ("=5/2", 0, "3"),
+        ("=-5/2", 0, "-3"),
+        ("=1/8", 2, "0.13"),
+        ("=-1/8", 2, "-0.13"),
+        ("=0.25", 1, "0.3"),
+        ("=0.375", 2, "0.38"),
+        ("=2469135/2", 0, "1,234,568"),
+        // Not exact ties in binary: keep the correctly rounded standard result.
+        ("=1.005", 2, "1.00"),
+        ("=2.675", 2, "2.67"),
+        ("=7/3", 2, "2.33"),
+    ] {
+        core.evaluate_table_formula_formatted(0, 0, 0, 1, 1, expr, true, Some(digits), true).unwrap();
+        assert_eq!(table(&core).cells[3].paragraphs[0].text, expected, "{expr} with {digits} digits");
+    }
+}
+
+#[test]
+fn formula_response_is_valid_json_when_formula_has_control_characters() {
+    let mut core = core_with_table(false);
+    let response = core.evaluate_table_formula_formatted(0, 0, 0, 1, 1, "=A1+\tB1\r\n+1", true, None, false).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&response).expect("response must be valid JSON");
+    assert_eq!(parsed["formula"], "=A1+\tB1\r\n+1");
+    assert_eq!(parsed["result"], 24.0);
+}
