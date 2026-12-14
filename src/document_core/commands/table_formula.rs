@@ -101,6 +101,9 @@ impl DocumentCore {
                         cell_para.text = display_number(result, decimals, group_thousands);
                         let new_len = cell_para.text.chars().count();
                         cell_para.char_offsets = (0..new_len).map(|i| i as u32).collect();
+                        // 결과는 ASCII 문자열이므로 UTF-16 길이 = 문자 수, +1은 문단 끝 마커.
+                        // 갱신하지 않으면 마지막 줄 범위가 이전 길이로 잘리거나 역전된다.
+                        cell_para.char_count = new_len as u32 + 1;
                         wrote = true;
                     }
                 }

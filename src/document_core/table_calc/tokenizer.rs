@@ -1,5 +1,10 @@
 //! 계산식 토크나이저: 문자열 → 토큰 스트림
 
+/// 행 와일드카드(`A?`) 표시값
+pub const WILDCARD_ROW: u32 = 0;
+/// 0행이나 u32 범위를 넘는 행 번호처럼 유효하지 않은 행 표시값
+pub const INVALID_ROW: u32 = u32::MAX;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
     /// 숫자 리터럴
@@ -94,9 +99,13 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                     && (rest.chars().all(|c| c.is_ascii_digit()) || rest == "?")
                 {
                     let row = if rest == "?" {
-                        0 // 와일드카드 행 (0으로 표시)
+                        WILDCARD_ROW
                     } else {
-                        rest.parse::<u32>().unwrap_or(0)
+                        // 0행과 범위를 넘는 행은 와일드카드로 바뀌지 않도록 별도 표시한다.
+                        rest.parse::<u32>()
+                            .ok()
+                            .filter(|&r| r != WILDCARD_ROW)
+                            .unwrap_or(INVALID_ROW)
                     };
                     let col_char = if first == '?' { '?' } else { first };
                     tokens.push(Token::CellRef(col_char, row));

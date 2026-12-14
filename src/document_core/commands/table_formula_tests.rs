@@ -107,3 +107,31 @@ fn formula_validation_without_write_keeps_table_measurement() {
     core.evaluate_table_formula(0, 0, 0, 1, 1, "=A1+B1", false).unwrap();
     assert!(!table(&core).dirty);
 }
+
+fn composed_text(para: &Paragraph) -> String {
+    crate::renderer::composer::compose_paragraph(para)
+        .lines
+        .iter()
+        .flat_map(|line| line.runs.iter().map(|run| run.text.as_str()))
+        .collect()
+}
+
+#[test]
+fn formula_write_updates_char_count_so_the_whole_result_renders() {
+    let mut core = core_with_table(false);
+    // Longer than the previous "22" (char_count 3): a stale count truncates the render.
+    core.evaluate_table_formula_formatted(0, 0, 0, 1, 1, "=12345", true, None, true).unwrap();
+    let para = &table(&core).cells[3].paragraphs[0];
+    assert_eq!(para.char_count, 7);
+    assert_eq!(composed_text(para), "12,345");
+}
+
+#[test]
+fn formula_write_with_wrapped_result_paginates_without_panicking() {
+    let mut core = core_with_table(false);
+    core.batch_mode = false;
+    core.evaluate_table_formula_formatted(0, 0, 0, 1, 1, "=123456789012345", true, None, true).unwrap();
+    let para = &table(&core).cells[3].paragraphs[0];
+    assert!(para.line_segs.len() > 1, "the result must wrap for this test to cover multi-line cells");
+    assert_eq!(composed_text(para), "123,456,789,012,345");
+}

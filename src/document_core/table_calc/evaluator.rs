@@ -1,7 +1,7 @@
 //! 계산식 평가기: AST → 숫자 결과
 
 use super::parser::{FormulaNode, BinOpKind, parse_formula};
-use super::tokenizer::DirectionKind;
+use super::tokenizer::{DirectionKind, INVALID_ROW, WILDCARD_ROW};
 
 /// 셀 값 조회 함수 타입
 /// (col_index: 0-based, row_index: 0-based) → Option<f64>
@@ -90,8 +90,10 @@ fn resolve_cell_ref(col: char, row: u32, ctx: &TableContext) -> Result<(usize, u
         (col as usize).checked_sub('A' as usize)
             .ok_or_else(|| format!("잘못된 열: {}", col))?
     };
-    let r = if row == 0 {
+    let r = if row == WILDCARD_ROW {
         ctx.current_row // 와일드카드 행
+    } else if row == INVALID_ROW {
+        return Err("셀 참조의 행 번호가 올바르지 않음".into());
     } else {
         (row as usize).checked_sub(1)
             .ok_or_else(|| "행은 1부터 시작".to_string())?

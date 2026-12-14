@@ -145,3 +145,14 @@ fn validates_current_cell_and_preserves_valid_wildcards() {
         assert!(evaluate_formula("=SUM(left)", &invalid, &sample_cell).is_err());
     }
 }
+
+#[test]
+fn rejects_row_zero_and_overflowing_rows_instead_of_treating_them_as_wildcards() {
+    let ctx = TableContext { row_count: 2, col_count: 2, current_row: 1, current_col: 1 };
+    let lookup = |_: usize, _: usize| -> Option<f64> { panic!("invalid reference reached lookup") };
+    for formula in ["=A0", "=B0+1", "=A9999999999", "=SUM(A0:B1)", "=SUM(A1:B9999999999)", "=SUM(A0)"] {
+        assert!(evaluate_formula(formula, &ctx, &lookup).is_err(), "{formula}");
+    }
+    // `?` remains the current-row wildcard.
+    assert_eq!(evaluate_formula("=A?", &ctx, &sample_cell).unwrap(), 21.0);
+}
