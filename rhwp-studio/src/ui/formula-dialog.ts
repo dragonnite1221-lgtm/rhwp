@@ -183,51 +183,25 @@ export class FormulaDialog extends ModalDialog {
     }
 
     try {
-      let colCount = 1;
-      try {
-        const props = this.wasm.getTableProperties(this.ctx.sec, this.ctx.ppi, this.ctx.ci);
-        colCount = props.colCount || props.cols || 1;
-      } catch {
-        colCount = Math.max(1, this.ctx.cellIndex + 1);
-      }
-      const row = Math.floor(this.ctx.cellIndex / colCount);
-      const col = this.ctx.cellIndex % colCount;
-
-      // 먼저 검증 (write_result=false)
-      const validateResult = this.wasm.evaluateTableFormula(
-        this.ctx.sec, this.ctx.ppi, this.ctx.ci,
-        row, col, formula, false,
+      const { row, col } = this.wasm.getCellInfo(
+        this.ctx.sec, this.ctx.ppi, this.ctx.ci, this.ctx.cellIndex,
       );
-      const validated = JSON.parse(validateResult);
-
-      if (!validated.ok) {
-        this.showError(validated.error || '계산식에 오류가 있습니다.');
-        return false;
+      const { rowCount, colCount } = this.wasm.getTableDimensions(
+        this.ctx.sec, this.ctx.ppi, this.ctx.ci,
+      );
+      if (!Number.isInteger(row) || !Number.isInteger(col)
+          || row < 0 || col < 0 || row >= rowCount || col >= colCount) {
+        throw new Error('셀 좌표가 표 범위를 벗어났습니다.');
       }
 
-      // 검증 통과 → 실제 적용 (write_result=true)
-      this.wasm.evaluateTableFormula(
-        this.ctx.sec, this.ctx.ppi, this.ctx.ci,
-        row, col, formula, true,
-      );
-
-      // 형식 + 쉼표 처리
-      let displayValue = validated.result;
       const fmt = this.formatSelect.value;
-      if (fmt === 'integer') displayValue = Math.round(displayValue);
-      else if (fmt === 'decimal1') displayValue = Number(displayValue.toFixed(1));
-      else if (fmt === 'decimal2') displayValue = Number(displayValue.toFixed(2));
-
-      if (this.commaCheck.checked && typeof displayValue === 'number') {
-        const parts = displayValue.toString().split('.');
-        parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-        const formatted = parts.join('.');
-        try {
-          this.wasm.insertTextInCell(
-            this.ctx.sec, this.ctx.ppi, this.ctx.ci,
-            this.ctx.cellIndex, 0, 0, formatted,
-          );
-        } catch { /* 쉼표 포맷 기록 실패 시 기본값 유지 */ }
+      const decimals = fmt === 'integer' ? 0 : fmt === 'decimal1' ? 1 : fmt === 'decimal2' ? 2 : undefined;
+      const result = JSON.parse(this.wasm.writeFormattedTableFormula(
+        this.ctx.sec, this.ctx.ppi, this.ctx.ci, row, col, formula, decimals, this.commaCheck.checked,
+      ));
+      if (!result.ok) {
+        this.showError(result.error || '계산식에 오류가 있습니다.');
+        return false;
       }
 
       this.eventBus.emit('document-changed');
