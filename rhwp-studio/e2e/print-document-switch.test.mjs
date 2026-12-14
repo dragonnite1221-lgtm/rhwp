@@ -1,6 +1,6 @@
 import { runTest, assert, createNewDocument } from './helpers.mjs';
 
-runTest('인쇄 준비 중 같은 이름 문서로 바뀌어도 섞이지 않음', async ({ page }) => {
+await runTest('인쇄 준비 중 같은 이름 문서로 바뀌어도 섞이지 않음', async ({ page }) => {
   await createNewDocument(page);
   const result = await page.evaluate(async () => {
     const { fileCommands } = await import('/src/command/commands/file.ts');
@@ -34,7 +34,7 @@ runTest('인쇄 준비 중 같은 이름 문서로 바뀌어도 섞이지 않음
   assert(result.message?.includes('문서가 바뀌어'), '사용자에게 중단 이유 알림');
 });
 
-runTest('인쇄 준비 중 같은 문서를 편집해도 앞뒤 내용이 섞이지 않음', async ({ page }) => {
+await runTest('인쇄 준비 중 같은 문서를 편집해도 앞뒤 내용이 섞이지 않음', async ({ page }) => {
   await createNewDocument(page);
   const result = await page.evaluate(async () => {
     const { fileCommands } = await import('/src/command/commands/file.ts');
