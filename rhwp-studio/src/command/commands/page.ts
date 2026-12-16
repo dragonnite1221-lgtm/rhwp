@@ -1,5 +1,5 @@
 import type { CommandDef } from '../types';
-import { PageSetupDialog } from '@/ui/page-setup-dialog';
+import { openPageSetup } from '../open-page-setup';
 import { SectionSettingsDialog } from '@/ui/section-settings-dialog';
 import { ColumnSettingsDialog } from '@/ui/column-settings-dialog';
 
@@ -171,13 +171,7 @@ export const pageCommands: CommandDef[] = [
     icon: 'icon-page-setup',
     shortcutLabel: 'F7',
     canExecute: (ctx) => ctx.hasDocument,
-    execute(services) {
-      const ih = services.getInputHandler();
-      const cursor = ih ? (ih as any).cursor : null;
-      const sectionIdx = cursor?.getPosition()?.sectionIndex ?? 0;
-      const dialog = new PageSetupDialog(services.wasm, services.eventBus, sectionIdx);
-      dialog.show();
-    },
+    execute: openPageSetup,
   },
   // ─── 머리말 ──────────────────────────────────
   {

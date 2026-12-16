@@ -42,15 +42,20 @@ export class PageSetupDialog extends ModalDialog {
   private eventBus: EventBus;
   private sectionIdx: number;
   private pageDef!: PageDef;
+  // Dimensions in the document's orientation-independent order, from the original or a chosen preset.
+  private referenceWidth = 0;
+  private referenceHeight = 0;
 
   // 입력 필드 참조
   private paperSelect!: HTMLSelectElement;
   private widthInput!: HTMLInputElement;
   private heightInput!: HTMLInputElement;
+  private dimensionError!: HTMLParagraphElement;
+  private marginError!: HTMLParagraphElement;
+  private applyError!: HTMLParagraphElement;
   private landscapeRadios!: HTMLInputElement[];
   private bindingRadios!: HTMLInputElement[];
   private marginInputs!: Record<string, HTMLInputElement>;
-  private scopeSelect!: HTMLSelectElement;
 
   constructor(wasm: WasmBridge, eventBus: EventBus, sectionIdx: number) {
     super('편집 용지', 440);
@@ -101,6 +106,10 @@ export class PageSetupDialog extends ModalDialog {
 
     paperSection.appendChild(paperRow);
     paperSection.appendChild(dimRow);
+    this.dimensionError = document.createElement('p');
+    this.dimensionError.setAttribute('role', 'alert');
+    this.dimensionError.hidden = true;
+    paperSection.appendChild(this.dimensionError);
     body.appendChild(paperSection);
 
     // ── 용지 방향 + 제본 (가로 배치) ──
@@ -166,58 +175,116 @@ export class PageSetupDialog extends ModalDialog {
       }
     }
     marginSection.appendChild(marginGrid);
+    this.marginError = document.createElement('p');
+    this.marginError.setAttribute('role', 'alert');
+    this.marginError.hidden = true;
+    marginSection.appendChild(this.marginError);
     body.appendChild(marginSection);
 
     // ── 적용 범위 ──
     const scopeRow = this.row();
     scopeRow.appendChild(this.label('적용 범위'));
-    this.scopeSelect = document.createElement('select');
-    this.scopeSelect.className = 'dialog-select';
-    this.scopeSelect.style.width = '120px';
-    for (const [val, text] of [['all', '문서 전체'], ['new-section', '새 구역으로']] as const) {
-      const opt = document.createElement('option');
-      opt.value = val;
-      opt.textContent = text;
-      this.scopeSelect.appendChild(opt);
-    }
-    scopeRow.appendChild(this.scopeSelect);
+    const scope = document.createElement('span');
+    scope.textContent = `현재 구역 (구역 ${this.sectionIdx + 1})`;
+    scopeRow.appendChild(scope);
     scopeRow.style.marginTop = '4px';
     body.appendChild(scopeRow);
+    this.applyError = document.createElement('p');
+    this.applyError.setAttribute('role', 'alert');
+    this.applyError.tabIndex = -1;
+    this.applyError.hidden = true;
+    body.appendChild(this.applyError);
 
     return body;
   }
 
-  protected onConfirm(): void {
-    // mm → HWPUNIT 변환
+  protected onConfirm(): void | false {
+    const original = this.pageDef;
+    this.marginError.hidden = true;
+    this.applyError.hidden = true;
     const landscape = this.landscapeRadios[1].checked;
-    let w = mmToHwpunit(parseFloat(this.widthInput.value) || 0);
-    let h = mmToHwpunit(parseFloat(this.heightInput.value) || 0);
-
-    // landscape는 PageDef에서 원본(세로) 크기로 저장
-    if (landscape) { [w, h] = [h, w]; }
-
+    // The one-decimal display is only a preview; do not turn unchanged values back into coarser units.
+    const read = (input: HTMLInputElement, exact: number) => {
+      const shown = input.valueAsNumber;
+      return shown === hwpunitToMm(exact) ? exact : mmToHwpunit(shown);
+    };
+    const [w, h] = landscape ? [this.heightInput, this.widthInput] : [this.widthInput, this.heightInput];
+    const width = read(w, this.referenceWidth);
+    const height = read(h, this.referenceHeight);
+    const validDimension = (value: number) => Number.isInteger(value) && value > 0 && value <= 0xffffffff;
+    const invalid = !validDimension(width) ? w : !validDimension(height) ? h : null;
+    if (invalid) {
+      this.dimensionError.hidden = false;
+      this.dimensionError.textContent = '용지의 폭과 길이에는 0보다 큰 값을 입력해 주세요.';
+      invalid.focus();
+      return false;
+    }
+    this.dimensionError.hidden = true;
     const newDef: PageDef = {
-      width: w,
-      height: h,
-      marginLeft: mmToHwpunit(parseFloat(this.marginInputs['marginLeft'].value) || 0),
-      marginRight: mmToHwpunit(parseFloat(this.marginInputs['marginRight'].value) || 0),
-      marginTop: mmToHwpunit(parseFloat(this.marginInputs['marginTop'].value) || 0),
-      marginBottom: mmToHwpunit(parseFloat(this.marginInputs['marginBottom'].value) || 0),
-      marginHeader: mmToHwpunit(parseFloat(this.marginInputs['marginHeader'].value) || 0),
-      marginFooter: mmToHwpunit(parseFloat(this.marginInputs['marginFooter'].value) || 0),
-      marginGutter: mmToHwpunit(parseFloat(this.marginInputs['marginGutter'].value) || 0),
+      width,
+      height,
+      marginLeft: read(this.marginInputs['marginLeft'], original.marginLeft),
+      marginRight: read(this.marginInputs['marginRight'], original.marginRight),
+      marginTop: read(this.marginInputs['marginTop'], original.marginTop),
+      marginBottom: read(this.marginInputs['marginBottom'], original.marginBottom),
+      marginHeader: read(this.marginInputs['marginHeader'], original.marginHeader),
+      marginFooter: read(this.marginInputs['marginFooter'], original.marginFooter),
+      marginGutter: read(this.marginInputs['marginGutter'], original.marginGutter),
       landscape,
       binding: parseInt(this.bindingRadios.find(r => r.checked)?.value ?? '0'),
     };
-
-    const result = this.wasm.setPageDef(this.sectionIdx, newDef);
-    if (result.ok) {
-      this.eventBus.emit('document-changed');
+    for (const key of ['marginTop', 'marginBottom', 'marginLeft', 'marginRight', 'marginHeader', 'marginFooter', 'marginGutter'] as const) {
+      const value = newDef[key];
+      const input = this.marginInputs[key];
+      if (input.valueAsNumber < 0 || !Number.isInteger(value) || value > 0xffffffff) {
+        this.marginError.textContent = '여백을 숫자로 입력해 주세요. 여백을 없애려면 0을 입력해 주세요.';
+        this.marginError.hidden = false;
+        input.focus();
+        return false;
+      }
     }
+    if ((Object.keys(newDef) as (keyof PageDef)[]).every(key => newDef[key] === original[key])) return;
+
+    // Changing a single valid number can still remove all room for text.
+    // Keep legacy geometry when the user did not edit that axis.
+    const physical = (page: PageDef) => page.landscape ? [page.height, page.width] : [page.width, page.height];
+    const [pageWidth, pageHeight] = physical(newDef);
+    const [oldWidth, oldHeight] = physical(original);
+    const axes = [
+      { size: pageWidth, oldSize: oldWidth, input: this.widthInput,
+        keys: ['marginLeft', 'marginRight', 'marginGutter'] as const,
+        message: '왼쪽·오른쪽·제본 여백이 용지 폭보다 작아야 본문을 넣을 수 있어요.' },
+      { size: pageHeight, oldSize: oldHeight, input: this.heightInput,
+        keys: ['marginTop', 'marginBottom', 'marginHeader', 'marginFooter'] as const,
+        message: '위쪽·아래쪽·머리말·꼬리말 여백이 용지 길이보다 작아야 본문을 넣을 수 있어요.' },
+    ];
+    for (const { size, oldSize, input, keys, message } of axes) {
+      const changed = keys.find(key => newDef[key] !== original[key]);
+      if ((changed || size !== oldSize) && keys.reduce((sum, key) => sum + newDef[key], 0) >= size) {
+        this.marginError.textContent = message;
+        this.marginError.hidden = false;
+        (changed ? this.marginInputs[changed] : !input.disabled ? input : this.paperSelect).focus();
+        return false;
+      }
+    }
+
+    let saved = false;
+    try {
+      saved = this.wasm.setPageDef(this.sectionIdx, newDef).ok === true;
+    } catch { /* Keep the form open when the document engine rejects the change. */ }
+    if (!saved) {
+      this.applyError.textContent = '용지 설정을 적용하지 못했어요. 다시 시도하거나 취소해 주세요.';
+      this.applyError.hidden = false;
+      this.applyError.focus();
+      return false;
+    }
+    this.eventBus.emit('document-changed');
   }
 
   private populateFields(): void {
     const pd = this.pageDef;
+    this.referenceWidth = pd.width;
+    this.referenceHeight = pd.height;
     // 용지 종류 매칭
     let w = pd.width;
     let h = pd.height;
@@ -256,6 +323,8 @@ export class PageSetupDialog extends ModalDialog {
     const val = this.paperSelect.value;
     const preset = PAPER_PRESETS.find(([name]) => name === val);
     if (preset) {
+      this.referenceWidth = preset[1];
+      this.referenceHeight = preset[2];
       const landscape = this.landscapeRadios[1].checked;
       const [w, h] = landscape ? [preset[2], preset[1]] : [preset[1], preset[2]];
       this.widthInput.value = hwpunitToMm(w).toFixed(1);
