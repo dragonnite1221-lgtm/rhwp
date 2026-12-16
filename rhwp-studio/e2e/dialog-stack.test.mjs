@@ -12,11 +12,14 @@ class FakeElement {
     this.style = {};
     this.children = [];
     this.parent = null;
+    this.dataset = {};
+    this.handlers = {};
     this.tabIndex = ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(this.tagName) ? 0 : -1;
     this.classList = { add: (name) => { this.className = `${this.className} ${name}`.trim(); } };
   }
   setAttribute() {}
-  addEventListener() {}
+  addEventListener(type, fn) { (this.handlers[type] ??= []).push(fn); }
+  click() { for (const fn of this.handlers.click ?? []) fn({ target: this }); }
   appendChild(child) { child.parent = this; this.children.push(child); return child; }
   remove() {
     if (!this.parent) return;
@@ -52,9 +55,9 @@ const document = {
 };
 Object.assign(globalThis, { document, HTMLElement, HTMLButtonElement, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement });
 
-function press(key, shiftKey = false) {
+function press(key, shiftKey = false, repeat = false) {
   const event = {
-    key, shiftKey, target: document.activeElement, isComposing: false, keyCode: 0,
+    key, shiftKey, repeat, target: document.activeElement, isComposing: false, keyCode: 0,
     stopPropagation() {}, preventDefault() {},
   };
   for (const fn of [...listeners]) fn(event);
@@ -69,7 +72,7 @@ class FieldDialog extends ModalDialog {
     this.field = body.appendChild(document.createElement('input'));
     return body;
   }
-  onConfirm() {}
+  onConfirm() { this.confirmed = (this.confirmed ?? 0) + 1; return false; }
 }
 
 test('only the topmost stacked dialog moves Tab focus', () => {
@@ -98,5 +101,21 @@ test('only the topmost stacked dialog moves Tab focus', () => {
   assert.equal(document.activeElement, parent.dialog.querySelectorAll()[2]);
   press('Escape');
   assert.equal(parent.overlay.isConnected, false);
+  assert.equal(listeners.length, 0);
+});
+
+test('Enter confirms only from an input that opts in, and not on key repeat', () => {
+  const dialog = new FieldDialog('go to', 300);
+  dialog.show();
+  dialog.field.focus();
+  press('Enter');
+  assert.equal(dialog.confirmed, undefined, 'a plain input keeps Enter');
+
+  dialog.field.dataset.modalEnterConfirm = 'true';
+  press('Enter', false, true);
+  assert.equal(dialog.confirmed, undefined, 'a held Enter does not repeat the command');
+  press('Enter');
+  assert.equal(dialog.confirmed, 1);
+  dialog.hide();
   assert.equal(listeners.length, 0);
 });
