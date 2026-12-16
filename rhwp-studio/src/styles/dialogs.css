@@ -781,6 +781,12 @@
   overflow-y: auto;
 }
 .goto-bookmark-item {
+  display: block;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-align: left;
   padding: 4px 8px;
   font-size: var(--font-size-sm);
   cursor: pointer;
